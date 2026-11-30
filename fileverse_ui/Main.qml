@@ -2100,6 +2100,70 @@ Item {
         if (!sess || !sess.provider) { cb(JSON.stringify({ ok: false, absent: true, error: "no AI chat session" })); return }
         root.core("ai_call", [method, JSON.stringify({ provider: sess.provider, args: args })], cb)
     }
+    // An AI answer's Markdown as HTML for a chat bubble. Everything the AI wrote is escaped;
+    // only these become markup: paragraphs, line breaks, # headings, - / 1. lists, > quotes,
+    // ``` code blocks, `code`, **bold**, *italic*, [text](url) and bare URLs. Links are
+    // http(s)/mailto only and coloured here; a bare URL shows only its host and path,
+    // shortened, so it doesn't break mid-word in a narrow bubble.
+    function chatHtml(md) {
+        var esc = function (t) { return String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;") }
+        var linkColor = String(Theme.palette.primary)
+        var link = function (url, label) {
+            if (!/^(https?:\/\/|mailto:)/i.test(url)) return esc(label)
+            return "<a href=\"" + esc(url) + "\"><span style=\"color:" + linkColor + "\">" + label + "</span></a>"
+        }
+        var shortUrl = function (url) {
+            var s = url.replace(/^https?:\/\/(www\.)?/i, "").replace(/\/$/, "")
+            return s.length > 40 ? s.substring(0, 39) + "…" : s
+        }
+        var inline = function (t) {
+            // code spans first, kept out of every other rule
+            var codes = []
+            t = t.replace(/`([^`\n]+)`/g, function (m, c) { codes.push(c); return "\u0000" + (codes.length - 1) + "\u0000" })
+            var links = []
+            t = t.replace(/\[([^\]\n]+)\]\(([^)\s]+)\)/g, function (m, label, url) { links.push([url, label, false]); return "\u0001" + (links.length - 1) + "\u0001" })
+            t = t.replace(/(https?:\/\/[^\s<>()\[\]]*[^\s<>()\[\].,;:!?'"])/g, function (m, url) { links.push([url, shortUrl(url), true]); return "\u0001" + (links.length - 1) + "\u0001" })
+            t = esc(t)
+            t = t.replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>").replace(/__([^_\n]+)__/g, "<b>$1</b>")
+            t = t.replace(/(^|[^*\w])\*([^*\n]+)\*(?!\w)/g, "$1<i>$2</i>").replace(/(^|[^_\w])_([^_\n]+)_(?!\w)/g, "$1<i>$2</i>")
+            t = t.replace(/\u0001(\d+)\u0001/g, function (m, k) {
+                var l = links[+k]
+                return link(l[0], l[2] ? esc(l[1]) : inline(l[1]))
+            })
+            return t.replace(/\u0000(\d+)\u0000/g, function (m, k) { return "<code>" + esc(codes[+k]) + "</code>" })
+        }
+        var out = [], para = [], list = null
+        var flushPara = function () { if (para.length) { out.push("<p>" + para.map(inline).join("<br>") + "</p>"); para = [] } }
+        var flushList = function () { if (list) { out.push("<" + list.tag + ">" + list.items.map(function (x) { return "<li>" + inline(x) + "</li>" }).join("") + "</" + list.tag + ">"); list = null } }
+        var lines = String(md || "").replace(/\r/g, "").split("\n")
+        for (var i = 0; i < lines.length; i++) {
+            var line = lines[i]
+            if (/^\s*```/.test(line)) {
+                flushPara(); flushList()
+                var code = []
+                for (i++; i < lines.length && !/^\s*```/.test(lines[i]); i++) code.push(lines[i])
+                out.push("<pre>" + esc(code.join("\n")) + "</pre>")
+                continue
+            }
+            var m
+            if (/^\s*$/.test(line)) { flushPara(); flushList(); continue }
+            if ((m = /^(#{1,6})\s+(.*)$/.exec(line))) { flushPara(); flushList(); out.push("<p><b>" + inline(m[2]) + "</b></p>"); continue }
+            if ((m = /^\s*([-*+]|\d+[.)])\s+(.*)$/.exec(line))) {
+                flushPara()
+                var tag = /\d/.test(m[1]) ? "ol" : "ul"
+                if (list && list.tag !== tag) flushList()
+                if (!list) list = { tag: tag, items: [] }
+                list.items.push(m[2]); continue
+            }
+            if ((m = /^>\s?(.*)$/.exec(line))) { flushPara(); flushList(); out.push("<blockquote>" + inline(m[1]) + "</blockquote>"); continue }
+            if (list) flushList()
+            // a line that ends a sentence followed by one that starts a sentence: a new paragraph
+            if (para.length && /[.!?:)"]$/.test(para[para.length - 1]) && /^["(A-Z]/.test(line)) flushPara()
+            para.push(line)
+        }
+        flushPara(); flushList()
+        return out.join("")
+    }
     function chatCloseSession() {
         if (root.chatSession && root.chatSession.id) root.aiSessionCall(root.chatSession, "closeSession", [root.chatSession.id], function () {})
         root.chatSession = null
@@ -3725,9 +3789,9 @@ Item {
                                     TextEdit {
                                         id: partialText
                                         x: 3; width: partialFlick.width - 6
-                                        readOnly: true; wrapMode: TextEdit.Wrap; textFormat: TextEdit.MarkdownText
+                                        readOnly: true; wrapMode: TextEdit.Wrap; textFormat: TextEdit.RichText
                                         font.pixelSize: 13; font.family: Theme.typography.publicSans; color: Theme.palette.text
-                                        text: root.chatPartial
+                                        text: root.chatHtml(root.chatPartial)
                                     }
                                 }
                                 onVisibleChanged: if (visible) partialFlick.follow = true
@@ -3758,15 +3822,20 @@ Item {
                                     height: bubbleText.implicitHeight + 14
                                     radius: 10
                                     color: mine ? Theme.colors.getColor(Theme.palette.primary, 0.22) : Theme.palette.backgroundInset
+                                    // the AI's Markdown as HTML made here (chatHtml): Qt's Markdown import
+                                    // colours links with the application palette, dark blue on this bubble
                                     TextEdit {
                                         id: bubbleText
                                         x: 10; y: 7
                                         width: Math.min(implicitWidth, chatList.width - 44)
                                         readOnly: true; selectByMouse: true; wrapMode: TextEdit.Wrap
-                                        textFormat: parent.mine ? TextEdit.PlainText : TextEdit.MarkdownText
+                                        textFormat: parent.mine ? TextEdit.PlainText : TextEdit.RichText
                                         font.pixelSize: 13; font.family: Theme.typography.publicSans
                                         color: Theme.palette.text
-                                        text: msgItem.modelData.text || (msgItem.modelData.edits && msgItem.modelData.edits.length ? "Proposed edits:" : "")
+                                        text: parent.mine ? (msgItem.modelData.text || "")
+                                                          : root.chatHtml(msgItem.modelData.text || (msgItem.modelData.edits && msgItem.modelData.edits.length ? "Proposed edits:" : ""))
+                                        onLinkActivated: function (link) { root.openLink(link) }
+                                        HoverHandler { cursorShape: bubbleText.hoveredLink ? Qt.PointingHandCursor : Qt.IBeamCursor }
                                     }
                                 }
                                 LogosText {

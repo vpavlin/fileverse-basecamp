@@ -121,6 +121,7 @@ Window {
                     if (win.polls < 40) return { state: "running", text: full.substring(0, Math.round(full.length * win.polls / 40)) }
                     return { state: "done", text: full, model: "llama-3.3-70b", connector: "venice", privacy: "no-retention" }
                 }
+                if (win.mode === "chatlinks") return { state: "done", text: JSON.stringify({ reply: "I checked. Logos's own Active Circles page (https://logos.co/active-circles) lists 60 active Circles in 39 countries.\nThe Logos Circles handbook (https://circles.logos.co/readme/about-logos-circles/what-is-logos) supports the core of my earlier answer.\nSources: https://logos.co/active-circles, https://forum.logos.co/c/meetups/6, [the blog](https://blog.logos.co/article/logos-circles)", edits: [] }), model: "agent", connector: "doc-64ee9d30", privacy: "standard" }
                 if (win.lastStructured && win.mode === "chatprose") return { state: "error", error: "provider: response_format not supported" }
                 if (win.lastStructured && win.mode === "chatbadjson") return { state: "done", text: "Sure! Here you go: " + win.chatReply, model: "m" }
                 if (win.lastStructured) return { state: "done", text: JSON.stringify({ reply: "Two small changes would make it clearer:", edits: [
@@ -224,11 +225,11 @@ Window {
             else if (win.mode === "import") { it.section = "files"; it.mode = "import" }
             else if (win.mode === "confirmdel") { it.section = "drafts"; it.openDraft("abc123"); Qt.callLater(function () { it.confirm("Delete “Logos plan”?", "It is deleted from this device, with its AI chat. This cannot be undone. The published copy stays where it was published.", "Delete", function () { console.log("DELETED") }) }) }
             else if (win.mode === "pin" || win.mode === "pinrefused" || win.mode === "pinbusy" || win.mode === "pinnamerefused") { it.section = "drafts"; it.openDraft("abc123"); Qt.callLater(function () { Qt.callLater(function () { it.pinDraft() }) }) }
-            else if (win.mode === "edit" || win.mode === "editslides" || win.mode === "wysiwyg" || win.mode === "shared" || win.mode === "sharedcatchup" || win.mode === "sharedmd" || win.mode === "editmd" || win.mode === "editai" || win.mode === "editaiapply" || win.mode === "editmdai" || win.mode === "aiunavail" || win.mode === "chat" || win.mode === "chatmd" || win.mode === "chatapply" || win.mode === "chatstateless" || win.mode === "chatprose" || win.mode === "chatbadjson" || win.mode === "chatreset" || win.mode === "chatstream" || win.mode === "chatdelta" || win.mode === "chatprovider" || win.mode === "chatapi") {
+            else if (win.mode === "edit" || win.mode === "editslides" || win.mode === "wysiwyg" || win.mode === "shared" || win.mode === "sharedcatchup" || win.mode === "sharedmd" || win.mode === "editmd" || win.mode === "editai" || win.mode === "editaiapply" || win.mode === "editmdai" || win.mode === "aiunavail" || win.mode === "chat" || win.mode === "chatmd" || win.mode === "chatapply" || win.mode === "chatstateless" || win.mode === "chatprose" || win.mode === "chatbadjson" || win.mode === "chatreset" || win.mode === "chatstream" || win.mode === "chatdelta" || win.mode === "chatprovider" || win.mode === "chatapi" || win.mode === "chatlinks") {
                 it.section = "drafts"; it.openDraft("abc123")
                 if (win.mode === "sharedmd" || win.mode === "editmd" || win.mode === "editmdai" || win.mode === "chatmd") Qt.callLater(function () { it.setVisualEdit(false) })
                 if (win.mode === "editai" || win.mode === "editaiapply" || win.mode === "editmdai" || win.mode === "aiunavail") aiTimer.start()
-                if (win.mode === "chat" || win.mode === "chatmd" || win.mode === "chatapply" || win.mode === "chatstateless" || win.mode === "chatprose" || win.mode === "chatbadjson" || win.mode === "chatreset" || win.mode === "chatstream" || win.mode === "chatdelta" || win.mode === "chatprovider" || win.mode === "chatapi") chatTimer.start()
+                if (win.mode === "chat" || win.mode === "chatmd" || win.mode === "chatapply" || win.mode === "chatstateless" || win.mode === "chatprose" || win.mode === "chatbadjson" || win.mode === "chatreset" || win.mode === "chatstream" || win.mode === "chatdelta" || win.mode === "chatprovider" || win.mode === "chatapi" || win.mode === "chatlinks") chatTimer.start()
             }
             else it.open("https://docs.fileverse.io/0x81fb962e2088De6925AffA4E068dd3FAF3EFE163/57#key=abc")
         })
@@ -286,7 +287,7 @@ Window {
         onTriggered: {
             var it = view.item
             if (win.mode === "chatreset") { it.chatClear(); it.chatSend("Start over, please."); chatTimer3.start(); return }
-            if (win.mode !== "chat" && win.mode !== "chatstream" && win.mode !== "chatdelta") {
+            if (win.mode !== "chat" && win.mode !== "chatstream" && win.mode !== "chatdelta" && win.mode !== "chatlinks") {
                 it.chatApplyAll(it.chatMsgs.length - 1)
                 console.log("AFTER APPLY:", JSON.stringify(it.editorMarkdown().substring(0, 160)))
                 console.log("EDIT STATES:", JSON.stringify(it.chatMsgs[it.chatMsgs.length - 1].edits.map(function (e) { return e.state })))

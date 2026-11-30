@@ -1,5 +1,23 @@
 # What was tested, and how to repeat it
 
+## 0.24.1 (view): AI chat replies readable (2026-11-30)
+
+vpavlin (screenshot of an agent's answer): links in chat replies were dark blue on the dark
+bubble, long bare URLs broke mid-word, and paragraphs ran together. Qt's Markdown import
+colours links with the application palette, so no item property reaches them.
+
+The bubble (and the streaming one) now shows HTML made by the view (`chatHtml`): every
+character the AI wrote is escaped; only paragraphs, line breaks, headings, lists, quotes,
+code blocks, `code`, bold, italic and links become markup. Links are http(s)/mailto only,
+in the theme's primary colour, and open on click (they didn't before); a bare URL shows
+just its host and path, shortened to 40 characters. A line ending a sentence followed by
+one starting a sentence becomes a new paragraph.
+
+- node check: `<script>` and `"` escaped, `[x](javascript:…)` not a link, code blocks and
+  `code` literal, a URL inside [label](url) linked once.
+- Harness: chatlinks (the screenshot's answer: orange short links, paragraphs), chat,
+  chatprose, chatbadjson, chatmd, chatstream-end unchanged.
+
 ## core 0.20.0 + view 0.24.0: the public cache for LNS names (logos-pin v1.1) (2026-11-26)
 
 vpavlin: let anyone with an LNS name use the cache, with small limits (about 1 MB a file),
