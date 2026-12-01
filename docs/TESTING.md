@@ -1,5 +1,24 @@
 # What was tested, and how to repeat it
 
+## core 0.20.1: accepts storage_module 3.1 (2026-12-01)
+
+vpavlin: Fileverse broke in his Basecamp after the official repository published
+storage_module 3.1.0 (2026-11-30): "requires ~3.0.3, found 3.1.0". `~3.0.3` allows only 3.0.x.
+Now `^3.0.3` (3.0.3 up to, not including, 4.0.0). The range is built into the plugin's metadata,
+so it needs a new core build; editing manifest.json is not enough.
+
+3.1.0 checked: every Storage call Fileverse makes has the same name and arguments (connect()
+now reports its outcome later, in a `storageConnect` event); its libstorage 0.6.0-e614fea3 is
+19 commits after logos-storage PR #1540 (connect makes the peer a download source); it lacks
+PR #1575 (faster presence, in jimmy-crib/vpavlin's 3.0.4).
+
+- Basecamp u with storage_module 3.1.0 (official, sha256 b535f38c…) and core 0.20.1: Fileverse
+  loads (with 0.20.0 the same dialog as vpavlin's).
+- NOT working: opening a document from the public cache with 3.1.0. "Failed to start download":
+  the manifest isn't found in 30 s, three times; the Storage log never mentions the hub after
+  connect(). With 3.0.3/3.0.4 the same document opens. Open with jimmy-crib/vpavlin (hub and
+  Storage fork). Until then, readers who want the cache keep storage_module 3.0.4 (lan03).
+
 ## 0.24.1 (view): AI chat replies readable (2026-11-30)
 
 vpavlin (screenshot of an agent's answer): links in chat replies were dark blue on the dark
