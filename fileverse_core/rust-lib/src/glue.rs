@@ -1919,7 +1919,20 @@ impl FileverseCoreModule for FileverseCoreModuleImpl {
                     let id = pin::new_id();
                     let req = pin::request(&key, "pin", &id, "fileverse", &sc, &ic, &peer, &addrs, now_ms(), name.as_deref());
                     let payload = json!({ "_bytes": b64::encode(req.to_string().as_bytes()) });
-                    if let Err(e) = delivery_ok(proxy.call_json_with_timeout("send", &json!([pin::REQUEST_TOPIC, payload]), Duration::from_secs(30))) {
+                    // Delivery 0.4 refuses a send while the node has no peer yet ("NotConnected")
+                    // where 0.3 queued it: a node just created needs a few seconds to find peers
+                    let t_send = Instant::now();
+                    let sent = loop {
+                        let r = delivery_ok(proxy.call_json_with_timeout("send", &json!([pin::REQUEST_TOPIC, payload]), Duration::from_secs(30)));
+                        match &r {
+                            Err(e) if e.contains("NotConnected") && t_send.elapsed() < Duration::from_secs(90) => {
+                                me.set_progress(job, "Waiting for Logos Delivery to find peers…".into());
+                                std::thread::sleep(Duration::from_secs(3));
+                            }
+                            _ => break r,
+                        }
+                    };
+                    if let Err(e) = sent {
                         if e.to_lowercase().contains("rln") || e.to_lowercase().contains("membership") {
                             return Err(format!("sending on Logos Delivery needs an RLN membership on this Basecamp ({e})"));
                         }

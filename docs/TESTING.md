@@ -11,6 +11,17 @@ so fileverse_core requires storage_module ^3.1.0 (0.20.2, so view 0.24.1's ~0.20
   (zDvZRwzkxzCuks…) opened from the migrated hub.
 - Basecamp t (storage 3.1.0, core 0.20.2): loads; Workshop repro 3 published again through
   3.1.0 and its pin request sent.
+- That request never reached the hub: the logos.test Delivery fleet moved to v0.4 on 11-27 and
+  v0.3/v0.4 nodes don't exchange messages. The hub's session ran delivery_module 0.3.3 (moving
+  to 0.4.0, jimmy-crib/vpavlin), and so did Basecamp t.
+- Delivery 0.4.0 needs rln_module (+ rln_lez_module, membership_allocation_client_module),
+  which Basecamp installs with it. Its API is unchanged for Fileverse (createNode with
+  preset logos.test, subscribe, send with bytes, messageReceived [hash, topic, payload,
+  source, ts]), but send fails at once with "NotConnected" while the node has no peer yet
+  (0.3 queued it): Fileverse retries for up to 90 s (unreleased, after 0.20.2).
+- In this container, Delivery 0.4.0 never connects to a peer (0 of 6 known, 13+ minutes),
+  where 0.3.3 had ~30: the end-to-end pin over Delivery 0.4 has to be tested on a normal
+  machine once the hub runs 0.4.
 
 ## core 0.20.1: accepts storage_module 3.1 (2026-12-01)
 
