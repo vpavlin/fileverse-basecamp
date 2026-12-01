@@ -1,5 +1,17 @@
 # What was tested, and how to repeat it
 
+## core 0.20.2: storage_module ^3.1.0 (2026-12-01)
+
+Václav moved the public cache to Storage 3.1 the same day (jimmy-crib/vpavlin: the hub's node
+now runs logos-storage v0.6.0-e614fea3 on the new logos.test SPRs, same peer id and address,
+data migrated, CIDs unchanged). 3.0.x nodes are on the old network and can no longer reach it,
+so fileverse_core requires storage_module ^3.1.0 (0.20.2, so view 0.24.1's ~0.20.0 accepts it).
+
+- Basecamp u (storage 3.1.0, core 0.20.1, publisher closed): the cached "AI test" document
+  (zDvZRwzkxzCuks…) opened from the migrated hub.
+- Basecamp t (storage 3.1.0, core 0.20.2): loads; Workshop repro 3 published again through
+  3.1.0 and its pin request sent.
+
 ## core 0.20.1: accepts storage_module 3.1 (2026-12-01)
 
 vpavlin: Fileverse broke in his Basecamp after the official repository published
