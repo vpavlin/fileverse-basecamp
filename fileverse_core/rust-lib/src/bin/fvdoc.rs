@@ -128,10 +128,15 @@ fn resolve_id(items: &[Value], short: &str) -> Result<String, String> {
     }
 }
 
+/// A participant as people read it: name (role, kind). A name that another key in the document
+/// also uses gets the key's start, so a look-alike can't pass for someone else.
 fn name_of(state: &Value, key: &str) -> String {
-    state["participants"].as_array().and_then(|ps| ps.iter().find(|p| p["key"] == key)).map(|p| {
+    let ps = state["participants"].as_array().cloned().unwrap_or_default();
+    ps.iter().find(|p| p["key"] == key).map(|p| {
         let n = p["name"].as_str().unwrap_or("");
-        format!("{} ({}{})", if n.is_empty() { &key[..8] } else { n }, p["role"].as_str().unwrap_or(""), p["kind"].as_str().map(|k| format!(", {k}")).unwrap_or_default())
+        let shared = !n.is_empty() && ps.iter().filter(|q| q["name"].as_str() == Some(n)).count() > 1;
+        let shown = if n.is_empty() { key.get(..8).unwrap_or(key).to_string() } else if shared { format!("{n} [{}]", key.get(..8).unwrap_or(key)) } else { n.to_string() };
+        format!("{} ({}{})", shown, p["role"].as_str().unwrap_or(""), p["kind"].as_str().map(|k| format!(", {k}")).unwrap_or_default())
     }).unwrap_or_else(|| key.get(..8).unwrap_or(key).to_string())
 }
 
