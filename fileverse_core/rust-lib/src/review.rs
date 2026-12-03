@@ -164,7 +164,7 @@ pub fn names_in_listing(body: &str) -> Vec<String> {
         match &v {
             Value::Array(a) => a.iter().for_each(&mut walk),
             Value::Object(o) => {
-                for k in ["files", "entries", "items"] {
+                for k in ["paths", "files", "entries", "items"] {
                     if let Some(a) = o.get(k).and_then(Value::as_array) {
                         a.iter().for_each(&mut walk);
                     }
@@ -185,6 +185,21 @@ pub fn names_in_listing(body: &str) -> Vec<String> {
 
 impl Store for HttpStore {
     fn list(&self) -> Result<Vec<String>, String> {
+        // dufs (the mesh's files.pi5) answers `?json` with {paths: [{name, ...}]}; its HTML index
+        // is a script page for clients other than browsers and curl
+        if let Ok(r) = self.client.get(format!("{}?json", self.base)).send() {
+            if r.status().is_success() {
+                if let Ok(t) = r.text() {
+                    if let Ok(v) = serde_json::from_str::<Value>(&t) {
+                        if v.get("paths").is_some() || v.is_array() || v.get("files").is_some() {
+                            return Ok(names_in_listing(&t));
+                        }
+                    }
+                }
+            } else if r.status().as_u16() == 404 {
+                return Ok(vec![]);
+            }
+        }
         let r = self.client.get(&self.base).send().map_err(|e| format!("{}: {e}", self.base))?;
         if r.status().as_u16() == 404 {
             return Ok(vec![]);
@@ -482,6 +497,10 @@ mod tests {
     fn listings() {
         assert_eq!(names_in_listing(r#"["a.fv","b.txt",{"name":"c.fv"}]"#), vec!["a.fv", "c.fv"]);
         assert_eq!(names_in_listing(r#"{"files":[{"name":"d.fv","size":3}]}"#), vec!["d.fv"]);
+        // dufs ?json
+        assert_eq!(names_in_listing(r#"{"href":"/projects/x","kind":"Index","paths":[{"path_type":"File","name":"g.fv","mtime":1,"size":364},{"path_type":"Dir","name":"sub"}]}"#), vec!["g.fv"]);
+        // dufs HTML (noscript): the parent row first, relative hrefs
+        assert_eq!(names_in_listing(r#"<tr><td><a href="../?noscript">../</a></td></tr><tr><td><a href="1de8.fv">1de8.fv</a></td></tr>"#), vec!["1de8.fv"]);
         assert_eq!(names_in_listing(r#"<a href="e.fv">e</a> <a href="/x/f.fv">f</a> <a href="../">up</a>"#), vec!["e.fv", "f.fv"]);
     }
 
