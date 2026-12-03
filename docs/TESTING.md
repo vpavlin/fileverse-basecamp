@@ -1,5 +1,23 @@
 # What was tested, and how to repeat it
 
+## fvdoc v1: documents written and reviewed together, stage 1 tool (2026-12-03)
+
+ADR 0004, format in docs/FVDOC.md. `fvdoc` (fileverse_core, `--features cli`) plus the
+`fileverse-review` skill. Not in Fileverse's view yet.
+
+- Unit tests (`review::`): items sign, verify and encrypt round trip; a wrong key or a changed
+  field fails; links; folder listings (JSON array, JSON object, HTML index); fold with roles
+  (a reviewer's revision and an author's decision ignored by default, the author's decision
+  counts once the owner sets authorMayDecide); quotes found exactly and loosely.
+- End to end on a local folder (dir: store), three identities: vaclav (person, owner),
+  research-agent (author), review-agent (reviewer). The author writes, the reviewer suggests
+  and comments, the author replies; its own accept is ignored with a note. The owner accepts,
+  the author applies, and diff shows the change. With authorMayDecide on, the author applies
+  and accepts a second suggestion itself and resolves the comment. The reviewer's config
+  change is ignored. The folder holds only encrypted, hash-named files.
+- Not yet: the mesh store (files.pi5 doesn't resolve in the atlas container; its folder
+  listing format is assumed: a JSON list, JSON {files: [...]} or an HTML index).
+
 ## core 0.20.2: storage_module ^3.1.0 (2026-12-01)
 
 Václav moved the public cache to Storage 3.1 the same day (jimmy-crib/vpavlin: the hub's node

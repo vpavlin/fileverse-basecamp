@@ -15,6 +15,11 @@ name = "fvview"
 path = "src/bin/fvview.rs"
 required-features = ["cli"]
 
+[[bin]]
+name = "fvdoc"
+path = "src/bin/fvdoc.rs"
+required-features = ["cli"]
+
 # Cargo.lock is committed; the builder feeds it to buildRustPackage. To
 # regenerate it after changing dependencies, stage the SDK the path dep below
 # points at, then resolve against it:

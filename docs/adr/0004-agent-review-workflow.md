@@ -1,6 +1,6 @@
 # ADR 0004: Documents written and reviewed by agents and people
 
-Status: accepted (reviewed with vpavlin 2026-12-03); stage 1 next. Date: 2026-12-03.
+Status: accepted (reviewed with vpavlin 2026-12-03); stage 1 in progress: format (docs/FVDOC.md) and agent tool (fvdoc) done, mesh test and Fileverse view next. Date: 2026-12-03.
 
 ## Context
 
