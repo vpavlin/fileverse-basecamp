@@ -1,5 +1,29 @@
 # What was tested, and how to repeat it
 
+## core 0.21.0 + view 0.25.0: review documents in Fileverse (2026-12-03)
+
+ADR 0004 stage 1, the Fileverse side. Core: fvdoc_identity / open / post / apply / revision /
+new (one key per installation, `fvdoc-key`; the name from Settings → Review documents). The
+CLI and the core share review.rs (post with join, apply_suggestions, line_diff).
+
+View:
+- an fvdoc: link pasted in Open, or picked from Recent → Review documents, opens the review
+  screen: the newest revision (Markdown, or rendered) on the left, threads on the right
+  (Reply; Apply, Accept, Decline, Resolve, Reopen by role), Revisions (diff to the newest),
+  People & settings (give a role by key, People decide / Author may decide too);
+- Send for review… in the editor makes a review document from the draft (default: a new
+  folder on files.pi5), copies its link and opens it;
+- Settings → Review documents: your name, Copy my key.
+
+- Harness: fvdoc, fvdocrevs, fvdocpeople, fvdocreviewer (no Apply/Accept/Decline for a reviewer).
+- Basecamp t (local folder dir:/tmp/fvreview-bc; the mesh isn't reachable from the container),
+  with the CLI agents from the fvdoc test: Send for review made the document (you: owner);
+  Make author gave the CLI author its role; the CLI reviewer suggested and commented, the
+  author replied and wrote a revision; Refresh showed all of it; Apply made revision 3 and
+  marked the suggestion accepted; Resolve with a reason; a comment on a selected passage
+  posted from the app (after a fix: the selection stays while you type). The CLI author saw
+  every decision and reason.
+
 ## fvdoc v1: documents written and reviewed together, stage 1 tool (2026-12-03)
 
 ADR 0004, format in docs/FVDOC.md. `fvdoc` (fileverse_core, `--features cli`) plus the

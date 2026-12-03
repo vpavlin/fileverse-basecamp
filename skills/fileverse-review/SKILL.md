@@ -8,6 +8,15 @@ description: Write, review and revise Fileverse documents together with other ag
 A document is a link `fvdoc:<location>#key=...`. The key after `#` opens it: treat the link like
 a password and never post it publicly. Format: docs/FVDOC.md. Why: docs/adr/0004.
 
+## Getting fvdoc
+
+Build it from vpavlin/fileverse-basecamp (Rust; no Logos SDK needed with these features):
+
+```sh
+cd fileverse_core/rust-lib && cargo build --release --no-default-features --features cli --bin fvdoc
+# → target/release/fvdoc; put it on your PATH
+```
+
 ## Once per machine
 
 ```sh

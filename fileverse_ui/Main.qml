@@ -168,6 +168,7 @@ Item {
     function open(url) {
         var u = String(url || "").trim()
         if (u === "") return
+        if (u.indexOf("fvdoc:") === 0) { root.openFvdoc(u); return }
         root.startJob("open", [u], "open", function (doc) {
             root.docv = doc; root.docUrl = u; root.mode = "doc"; root.showSettings = false
             root.stopPresenting(); root.slideIndex = 0; root.tabIndex = 0; root.sheetIndex = 0
@@ -1313,6 +1314,89 @@ Item {
             var r = root.j(raw)
             if (!r || !r.ok) { root.fail((r && r.error) || "Could not save the setting"); return }
             var sn = JSON.parse(JSON.stringify(root.snap)); sn.prefs = r.prefs; root.snap = sn
+        })
+    }
+
+    // ── review documents (fvdoc, docs/FVDOC.md, ADR 0004): written and reviewed by agents and people ──
+    property string fvLink: ""
+    property var fvState: null           // the folded document: markdown, threads, revisions, participants, me
+    property var fvOld: null             // a revision being looked at: { id, message, markdown, diff }
+    property bool fvPanelRevisions: false
+    property bool fvPanelSettings: false
+    property bool fvShowAll: false        // threads: all, or open only
+    property bool fvSource: true          // the newest revision as Markdown (select to comment), or rendered
+    property string fvSel: ""             // the selected passage, for a comment or suggestion
+    property bool fvNewOpen: false        // the "Send for review" dialog
+    readonly property var fvRecent: (root.snap && root.snap.prefs && root.snap.prefs.fvdocRecent) || []
+    readonly property string fvRole: root.fvState && root.fvState.me ? root.fvState.me.role : ""
+    readonly property bool fvCanDecide: root.fvRole === "owner" || root.fvRole === "editor"
+                                        || (root.fvRole === "author" && !!(root.fvState && root.fvState.settings && root.fvState.settings.authorMayDecide))
+    readonly property bool fvCanRevise: root.fvRole === "owner" || root.fvRole === "editor" || root.fvRole === "author"
+    function fvName(key) {
+        var ps = (root.fvState && root.fvState.participants) || []
+        var p = null
+        for (var i = 0; i < ps.length; i++) if (ps[i].key === key) p = ps[i]
+        if (!p) return String(key).substring(0, 8)
+        var n = p.name || String(key).substring(0, 8)
+        var same = ps.filter(function (q) { return q.name && q.name === p.name }).length > 1
+        return n + (same ? " [" + String(key).substring(0, 8) + "]" : "") + (key === (root.fvState.me || {}).key ? " (you)" : "")
+    }
+    function fvRoleOf(key) {
+        var ps = (root.fvState && root.fvState.participants) || []
+        for (var i = 0; i < ps.length; i++) if (ps[i].key === key) return ps[i].role + (ps[i].kind ? " · " + ps[i].kind : "")
+        return "reviewer"
+    }
+    function openFvdoc(link) {
+        root.startJob("fvdoc_open", [link], "fvdoc", function (st) {
+            root.fvState = st; root.fvLink = link; root.fvOld = null; root.fvSel = ""
+            root.mode = "fvdoc"; root.showSettings = false
+            root.fvRemember(link, st.title || "Untitled")
+        })
+    }
+    function fvRefresh() {
+        if (!root.fvLink) return
+        root.startJob("fvdoc_open", [root.fvLink], "fvdoc", function (st) { root.fvState = st })
+    }
+    function fvRemember(link, title) {
+        var list = root.fvRecent.filter(function (r) { return r.link !== link })
+        list.unshift({ link: link, title: title, at: Date.now() })
+        root.core("set_pref", ["fvdocRecent", JSON.stringify(list.slice(0, 20))], function (raw) {
+            var r = root.j(raw); if (r && r.ok) { var sn = JSON.parse(JSON.stringify(root.snap)); sn.prefs = r.prefs; root.snap = sn }
+        })
+    }
+    function fvForget(link) {
+        var list = root.fvRecent.filter(function (r) { return r.link !== link })
+        root.core("set_pref", ["fvdocRecent", JSON.stringify(list)], function (raw) {
+            var r = root.j(raw); if (r && r.ok) { var sn = JSON.parse(JSON.stringify(root.snap)); sn.prefs = r.prefs; root.snap = sn }
+        })
+    }
+    // write an item; `done` says what happened
+    function fvPost(item, done) {
+        root.startJob("fvdoc_post", [root.fvLink, JSON.stringify(item)], "fvpost", function (r) {
+            if (r.counted) root.say(done)
+            else root.fail("Saved, but it doesn't count: your role (" + root.fvRole + ") may not do that in this document.")
+            root.fvRefresh()
+        })
+    }
+    function fvApply(ids) {
+        root.startJob("fvdoc_apply", [root.fvLink, JSON.stringify(ids), ""], "fvpost", function (r) {
+            if (r.counted) root.say("Applied in a new revision")
+            else root.fail("Not applied: your role (" + root.fvRole + ") may not write revisions in this document.")
+            root.fvRefresh()
+        })
+    }
+    function fvShowRevision(rev) {
+        root.startJob("fvdoc_revision", [root.fvLink, rev.id], "fvrev", function (r) {
+            root.fvOld = { id: rev.id, message: rev.message, author: rev.author, at: rev.at, markdown: r.markdown, diff: r.diff }
+        })
+    }
+    function fvSendForReview(location) {
+        if (!root.draft) return
+        var md = root.visualEdit ? root.editorMarkdown() : mdArea.text
+        root.startJob("fvdoc_new", [location, root.draft.title || "Untitled", md, "{}", false], "fvnew", function (r) {
+            root.fvNewOpen = false
+            root.copy(r.link, "Review link")
+            root.openFvdoc(r.link)
         })
     }
 
@@ -2558,6 +2642,21 @@ Item {
                     visible: root.section === "recent"
                     Layout.fillWidth: true; Layout.fillHeight: true
                     spacing: 4
+                    Caption { visible: root.fvRecent.length > 0; text: "REVIEW DOCUMENTS" }
+                    Repeater {
+                        model: root.fvRecent.slice(0, 5)
+                        FileRow {
+                            compact: true; kind: "ddoc"
+                            title: modelData.title || "Untitled"
+                            sub: "Review" + (modelData.at ? " · " + root.ago(modelData.at) : "")
+                            active: root.mode === "fvdoc" && root.fvLink === modelData.link
+                            removable: true
+                            onClicked: root.openFvdoc(modelData.link)
+                            onRemoved: { var l = modelData.link; root.confirm("Remove “" + (modelData.title || "Untitled") + "” from this list?",
+                                "Its link, with the key that opens it, is forgotten on this device. The document stays where it is; to open it again you need the link.",
+                                "Remove", function () { root.fvForget(l) }) }
+                        }
+                    }
                     Caption { text: "RECENTLY OPENED" }
                     ScrollView {
                         Layout.fillWidth: true; Layout.fillHeight: true; clip: true
@@ -2819,6 +2918,18 @@ Item {
                             }
                         }
                         LogosButton { compact: true; text: "Add an action"; onClicked: root.promptEdit = { mine: -1, name: "", text: "", how: "replace" } }
+                        Caption { text: "REVIEW DOCUMENTS"; Layout.topMargin: 4 }
+                        Hint { text: "Documents agents and people write and review together (Send for review… in the editor, or paste an fvdoc: link above). You sign what you write there with a key of this Basecamp, under this name." }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Field { id: fvNameField; Layout.fillWidth: true; placeholderText: "Your name in review documents, e.g. Václav"
+                                    text: (root.snap && root.snap.prefs && root.snap.prefs.fvdocName) || "" }
+                            LogosButton { compact: true; text: "Save name"
+                                onClicked: root.core("set_pref", ["fvdocName", JSON.stringify(fvNameField.text.trim())], function (raw) {
+                                    var r = root.j(raw); if (r && r.ok) { var sn = JSON.parse(JSON.stringify(root.snap)); sn.prefs = r.prefs; root.snap = sn; root.say("Name saved") } }) }
+                            LogosButton { compact: true; text: "Copy my key"
+                                onClicked: root.core("fvdoc_identity", [], function (raw) { var r = root.j(raw); if (r && r.ok) root.copy(r.key, "Key") }) }
+                        }
                         Caption { text: "PUBLIC CACHE"; Layout.topMargin: 4 }
                     Hint { text: "A node on the Logos VPS that keeps copies of published documents (still encrypted), so their links open when your Basecamp is off and from any network. It keeps a document 30 days; publishing or keeping it again renews it. Requests go over Logos Delivery, which needs an RLN membership on testnet. It takes documents from anyone with an LNS name (each part up to 1 MB, a share per name), and larger ones from keys its owner allowed." }
                     RowLayout {
@@ -3233,6 +3344,13 @@ Item {
                             HoverHandler { id: shareBtnHover }
                             ToolTip.visible: shareBtnHover.hovered
                             ToolTip.text: "Edit this document together with others, live. You get an id to send them; anyone with it can read and write. It also opens in the Reflection apps."
+                        }
+                        LogosButton {
+                            visible: !!root.draft; compact: true; text: "Send for review…"
+                            onClicked: root.fvNewOpen = true
+                            HoverHandler { id: reviewBtnHover }
+                            ToolTip.visible: reviewBtnHover.hovered
+                            ToolTip.text: "Make a review document from this draft: agents and people comment, suggest edits and write revisions; you decide. You get a link to hand to them (it carries the key)."
                         }
                         LogosButton { visible: root.coreSlides.length > 0; compact: true; text: "Present"; onClicked: root.present() }
                         LogosButton {
@@ -4061,6 +4179,223 @@ Item {
                     }
                 }
             }
+            // a review document (fvdoc): the newest revision, its review threads, its revisions
+            ColumnLayout {
+                visible: !root.showSettings && root.mode === "fvdoc" && root.fvState !== null
+                Layout.fillWidth: true; Layout.fillHeight: true
+                spacing: Theme.spacing.small
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: Theme.spacing.small
+                    ColumnLayout {
+                        Layout.fillWidth: true; spacing: 2
+                        LogosText { Layout.fillWidth: true; elide: Text.ElideRight; textFormat: Text.PlainText; font.pixelSize: 22; font.weight: Theme.typography.weightBold
+                                    text: root.fvState ? (root.fvState.title || "Untitled") : "" }
+                        Hint {
+                            text: !root.fvState ? "" : !root.fvState.head ? "No revision yet."
+                                  : "Revision by " + root.fvName(root.fvState.head.author) + ": " + (root.fvState.head.message || "") + " · " + root.ago(root.fvState.head.at)
+                                    + " · " + (root.fvState.revisions || []).length + " revision(s) · you are " + root.fvRole
+                        }
+                    }
+                    LogosButton { compact: true; text: root.busyWith("fvdoc") ? "Refreshing…" : "Refresh"; enabled: !root.busyWith("fvdoc"); onClicked: root.fvRefresh() }
+                    LogosButton { compact: true; text: "Revisions"; variant: root.fvPanelRevisions ? LogosButton.Variant.Primary : LogosButton.Variant.Secondary
+                                  onClicked: { root.fvPanelRevisions = !root.fvPanelRevisions; root.fvPanelSettings = false } }
+                    LogosButton { compact: true; text: "People & settings"; variant: root.fvPanelSettings ? LogosButton.Variant.Primary : LogosButton.Variant.Secondary
+                                  onClicked: { root.fvPanelSettings = !root.fvPanelSettings; root.fvPanelRevisions = false } }
+                    LogosButton { compact: true; text: "Copy link"; onClicked: root.copy(root.fvLink, "Review link")
+                                  ToolTip.visible: hovered; ToolTip.text: "The link carries the key: whoever has it can read and comment. Hand it to agents and people you want in the review." }
+                }
+                Repeater {
+                    model: (root.fvState && root.fvState.forks) || []
+                    LogosNotice { Layout.fillWidth: true; severity: LogosNotice.Warning
+                        message: "Another newest revision by " + root.fvName(modelData.author) + " (“" + (modelData.message || "") + "”): two revisions were written from the same one. Look at it under Revisions, then write a revision that merges them." }
+                }
+                RowLayout {
+                    Layout.fillWidth: true; Layout.fillHeight: true
+                    spacing: Theme.spacing.medium
+                    // the document (or an older revision and its diff)
+                    Card {
+                        Layout.fillWidth: true; Layout.fillHeight: true
+                        ColumnLayout {
+                            anchors.fill: parent; anchors.margins: 12; spacing: 8
+                            RowLayout {
+                                Layout.fillWidth: true; visible: root.fvOld === null
+                                Hint { Layout.fillWidth: true; text: root.fvSource ? "Select a passage to comment on it or suggest an edit." : "Rendered. Switch to Markdown to select a passage." }
+                                LogosButton { compact: true; text: "Markdown"; variant: root.fvSource ? LogosButton.Variant.Primary : LogosButton.Variant.Secondary; onClicked: root.fvSource = true }
+                                LogosButton { compact: true; text: "Rendered"; variant: !root.fvSource ? LogosButton.Variant.Primary : LogosButton.Variant.Secondary; onClicked: root.fvSource = false }
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true; visible: root.fvOld !== null
+                                Hint { Layout.fillWidth: true; text: root.fvOld ? "Revision by " + root.fvName(root.fvOld.author) + ": " + (root.fvOld.message || "") + ". Below: what changed from it to the newest revision (+ added, − removed)." : "" }
+                                LogosButton { compact: true; text: "Back to the newest"; onClicked: root.fvOld = null }
+                            }
+                            ScrollView {
+                                Layout.fillWidth: true; Layout.fillHeight: true; clip: true
+                                TextArea {
+                                    id: fvText
+                                    readOnly: true; selectByMouse: true; wrapMode: TextEdit.Wrap
+                                    persistentSelection: true   // stays while you type the comment
+                                    textFormat: root.fvOld !== null || root.fvSource ? TextEdit.PlainText : TextEdit.MarkdownText
+                                    font.pixelSize: 14; font.family: root.fvOld !== null ? Theme.typography.mono : Theme.typography.publicSans
+                                    color: Theme.palette.text
+                                    background: null
+                                    text: root.fvOld !== null ? ((root.fvOld.diff || "(no differences)") + "\n\n── this revision ──\n\n" + root.fvOld.markdown)
+                                                              : (root.fvState ? root.fvState.markdown || "" : "")
+                                    // a new selection replaces the passage; losing the selection doesn't (Cancel or posting closes it)
+                                    onSelectedTextChanged: if (root.fvOld === null && root.fvSource && selectedText !== "") root.fvSel = selectedText
+                                }
+                            }
+                            // comment on / suggest for the selection
+                            ColumnLayout {
+                                Layout.fillWidth: true; visible: root.fvSel.trim() !== "" && root.fvOld === null && root.fvSource
+                                spacing: 6
+                                LogosText { Layout.fillWidth: true; elide: Text.ElideRight; textFormat: Text.PlainText; font.pixelSize: 12; color: Theme.palette.textSecondary
+                                            text: "On: “" + root.fvSel.replace(/\n/g, " ").substring(0, 140) + "”" }
+                                Field { id: fvReplace; Layout.fillWidth: true; placeholderText: "Suggest new text for it (leave empty to only comment)" }
+                                Field { id: fvNote; Layout.fillWidth: true; placeholderText: "Your comment, or why the change" }
+                                RowLayout {
+                                    Item { Layout.fillWidth: true }
+                                    LogosButton { compact: true; text: "Cancel"; onClicked: { root.fvSel = ""; fvText.deselect() } }
+                                    LogosButton {
+                                        compact: true; variant: LogosButton.Variant.Primary; enabled: !root.busyWith("fvpost") && (fvReplace.text !== "" || fvNote.text.trim() !== "")
+                                        text: fvReplace.text !== "" ? "Suggest" : "Comment"
+                                        onClicked: {
+                                            var item = fvReplace.text !== ""
+                                                ? { type: "suggest", anchor: { rev: root.fvState.head ? root.fvState.head.id : null }, find: root.fvSel, replace: fvReplace.text, why: fvNote.text.trim() }
+                                                : { type: "comment", anchor: { quote: root.fvSel, rev: root.fvState.head ? root.fvState.head.id : null }, text: fvNote.text.trim() }
+                                            root.fvPost(item, item.type === "suggest" ? "Suggestion posted" : "Comment posted")
+                                            fvReplace.text = ""; fvNote.text = ""; root.fvSel = ""; fvText.deselect()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    // review threads / revisions / people & settings
+                    Card {
+                        Layout.preferredWidth: Math.min(440, root.width * 0.38); Layout.fillHeight: true
+                        ColumnLayout {
+                            anchors.fill: parent; anchors.margins: 12; spacing: 8
+                            // threads
+                            RowLayout {
+                                visible: !root.fvPanelRevisions && !root.fvPanelSettings; Layout.fillWidth: true
+                                readonly property var all: (root.fvState && root.fvState.threads) || []
+                                LogosText { Layout.fillWidth: true; textFormat: Text.PlainText; font.pixelSize: 15; font.weight: Theme.typography.weightBold
+                                            text: "Review · " + parent.all.filter(function (t) { return t.status === "open" }).length + " open of " + parent.all.length }
+                                LogosButton { compact: true; text: root.fvShowAll ? "Open only" : "All"; onClicked: root.fvShowAll = !root.fvShowAll }
+                            }
+                            ListView {
+                                id: fvThreads
+                                visible: !root.fvPanelRevisions && !root.fvPanelSettings
+                                Layout.fillWidth: true; Layout.fillHeight: true; clip: true; spacing: 8
+                                model: ((root.fvState && root.fvState.threads) || []).filter(function (t) { return root.fvShowAll || t.status === "open" }).slice().reverse()
+                                delegate: Rectangle {
+                                    id: th
+                                    required property var modelData
+                                    width: fvThreads.width
+                                    height: thCol.implicitHeight + 16
+                                    radius: 8
+                                    color: Theme.palette.backgroundInset
+                                    border.color: modelData.status === "open" ? Theme.palette.primary : Theme.palette.borderSubtle
+                                    ColumnLayout {
+                                        id: thCol
+                                        anchors { left: parent.left; right: parent.right; top: parent.top; margins: 8 }
+                                        spacing: 4
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            LogosText { Layout.fillWidth: true; elide: Text.ElideRight; textFormat: Text.PlainText; font.pixelSize: 12; font.weight: Theme.typography.weightMedium
+                                                        text: (th.modelData.type === "suggest" ? "Suggestion" : "Comment") + " · " + root.fvName(th.modelData.author) + " · " + root.fvRoleOf(th.modelData.author) }
+                                            Chip { text: th.modelData.status; tint: th.modelData.status === "open" ? Theme.palette.primary : th.modelData.status === "declined" ? Theme.palette.warning : Theme.palette.success }
+                                        }
+                                        LogosText { visible: th.modelData.type === "suggest"; Layout.fillWidth: true; wrapMode: Text.WordWrap; textFormat: Text.PlainText; font.pixelSize: 12; font.strikeout: true; color: Theme.palette.textSecondary; text: th.modelData.find || "" }
+                                        LogosText { visible: th.modelData.type === "suggest"; Layout.fillWidth: true; wrapMode: Text.WordWrap; textFormat: Text.PlainText; font.pixelSize: 12; color: Theme.palette.success; text: th.modelData.replace || "(delete)" }
+                                        LogosText { visible: th.modelData.type !== "suggest"; Layout.fillWidth: true; wrapMode: Text.WordWrap; textFormat: Text.PlainText; font.pixelSize: 12; font.italic: true; color: Theme.palette.textSecondary; text: "“" + (th.modelData.quote || "") + "”" }
+                                        LogosText { Layout.fillWidth: true; wrapMode: Text.WordWrap; textFormat: Text.PlainText; font.pixelSize: 13; color: Theme.palette.text
+                                                    visible: text !== ""; text: th.modelData.type === "suggest" ? (th.modelData.why || "") : (th.modelData.text || "") }
+                                        Hint { visible: !th.modelData.inHead && th.modelData.status === "open"; text: "This passage has changed since: it isn't in the newest revision." }
+                                        Repeater {
+                                            model: th.modelData.replies || []
+                                            LogosText { Layout.fillWidth: true; Layout.leftMargin: 10; wrapMode: Text.WordWrap; textFormat: Text.PlainText; font.pixelSize: 12; color: Theme.palette.textSecondary
+                                                        text: "↳ " + root.fvName(modelData.author) + ": " + (modelData.text || "") }
+                                        }
+                                        Hint { visible: !!th.modelData.decision; color: Theme.palette.textSecondary
+                                               text: th.modelData.decision ? th.modelData.decision.verdict + " by " + root.fvName(th.modelData.decision.by) + (th.modelData.decision.reason ? ": " + th.modelData.decision.reason : "") : "" }
+                                        Field { id: thReply; Layout.fillWidth: true; placeholderText: "Reply, or the reason for your decision" }
+                                        Flow {
+                                            Layout.fillWidth: true; spacing: 6
+                                            LogosButton { compact: true; text: "Reply"; enabled: thReply.text.trim() !== "" && !root.busyWith("fvpost")
+                                                onClicked: { root.fvPost({ type: "reply", to: th.modelData.id, text: thReply.text.trim() }, "Reply posted"); thReply.text = "" } }
+                                            LogosButton { visible: th.modelData.type === "suggest" && th.modelData.status !== "declined" && th.modelData.inHead && root.fvCanRevise
+                                                compact: true; variant: LogosButton.Variant.Primary; text: "Apply"; enabled: !root.busyWith("fvpost")
+                                                onClicked: root.fvApply([th.modelData.id]) }
+                                            LogosButton { visible: root.fvCanDecide && th.modelData.status === "open" && th.modelData.type === "suggest"; compact: true; text: "Accept"
+                                                onClicked: { root.fvPost({ type: "decide", to: th.modelData.id, verdict: "accepted", reason: thReply.text.trim() }, "Accepted"); thReply.text = "" } }
+                                            LogosButton { visible: root.fvCanDecide && th.modelData.status === "open"; compact: true; text: "Decline"
+                                                onClicked: { root.fvPost({ type: "decide", to: th.modelData.id, verdict: "declined", reason: thReply.text.trim() }, "Declined"); thReply.text = "" } }
+                                            LogosButton { visible: root.fvCanDecide && th.modelData.status === "open" && th.modelData.type === "comment"; compact: true; text: "Resolve"
+                                                onClicked: { root.fvPost({ type: "decide", to: th.modelData.id, verdict: "resolved", reason: thReply.text.trim() }, "Resolved"); thReply.text = "" } }
+                                            LogosButton { visible: root.fvCanDecide && th.modelData.status !== "open"; compact: true; text: "Reopen"
+                                                onClicked: root.fvPost({ type: "decide", to: th.modelData.id, verdict: "reopened", reason: thReply.text.trim() }, "Reopened") }
+                                        }
+                                    }
+                                }
+                            }
+                            Hint { visible: !root.fvPanelRevisions && !root.fvPanelSettings && fvThreads.count === 0
+                                   text: (root.fvState && (root.fvState.threads || []).length) ? "Nothing open. All shows the closed ones." : "No comments or suggestions yet. Select a passage to start one, or hand the link to a reviewer." }
+                            // revisions
+                            LogosText { visible: root.fvPanelRevisions; textFormat: Text.PlainText; font.pixelSize: 15; font.weight: Theme.typography.weightBold; text: "Revisions" }
+                            ListView {
+                                id: fvRevs
+                                visible: root.fvPanelRevisions
+                                Layout.fillWidth: true; Layout.fillHeight: true; clip: true; spacing: 4
+                                model: ((root.fvState && root.fvState.revisions) || []).slice().reverse()
+                                delegate: FileRow {
+                                    required property var modelData
+                                    width: fvRevs.width; compact: true; kind: "ddoc"
+                                    title: modelData.message || "(no message)"
+                                    sub: root.fvName(modelData.author) + " · " + root.ago(modelData.at) + (root.fvState.head && modelData.id === root.fvState.head.id ? " · newest" : "")
+                                    active: root.fvOld !== null && root.fvOld.id === modelData.id
+                                    onClicked: root.fvShowRevision(modelData)
+                                }
+                            }
+                            // people & settings
+                            LogosText { visible: root.fvPanelSettings; textFormat: Text.PlainText; font.pixelSize: 15; font.weight: Theme.typography.weightBold; text: "People & settings" }
+                            Hint { visible: root.fvPanelSettings; text: root.fvRole === "owner" ? "You own this document. People (owner, editors) decide; the author writes revisions; reviewers comment and suggest. Anyone with the link who has no role counts as a reviewer."
+                                                                                              : "Only the owner changes roles and settings." }
+                            Repeater {
+                                model: root.fvPanelSettings ? ((root.fvState && root.fvState.participants) || []) : []
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    LogosText { Layout.fillWidth: true; elide: Text.ElideRight; textFormat: Text.PlainText; font.pixelSize: 12; text: root.fvName(modelData.key) + " · " + (modelData.kind || "not joined yet") }
+                                    Chip { text: modelData.role; tint: Theme.palette.primary }
+                                }
+                            }
+                            ColumnLayout {
+                                visible: root.fvPanelSettings && root.fvRole === "owner"; Layout.fillWidth: true; spacing: 6
+                                Caption { text: "GIVE A ROLE" }
+                                Field { id: fvRoleKey; Layout.fillWidth: true; placeholderText: "Their key (fvdoc whoami, or Settings → Copy my key)" }
+                                Flow {
+                                    Layout.fillWidth: true; spacing: 6
+                                    Repeater {
+                                        model: ["editor", "author", "reviewer"]
+                                        LogosButton { required property string modelData; compact: true; text: "Make " + modelData; enabled: /^[0-9a-f]{64}$/.test(fvRoleKey.text.trim())
+                                            onClicked: { var r = {}; r[fvRoleKey.text.trim()] = modelData; root.fvPost({ type: "config", roles: r }, "Role given"); fvRoleKey.text = "" } }
+                                    }
+                                }
+                                Caption { text: "THE AUTHOR AGENT"; Layout.topMargin: 6 }
+                                Hint { text: "May the author accept, decline and resolve on its own? Off: it replies and applies; people decide." }
+                                RowLayout {
+                                    readonly property bool on: !!(root.fvState && root.fvState.settings && root.fvState.settings.authorMayDecide)
+                                    LogosButton { compact: true; text: "People decide"; variant: !parent.on ? LogosButton.Variant.Primary : LogosButton.Variant.Secondary
+                                        onClicked: root.fvPost({ type: "config", settings: { authorMayDecide: false } }, "People decide") }
+                                    LogosButton { compact: true; text: "Author may decide too"; variant: parent.on ? LogosButton.Variant.Primary : LogosButton.Variant.Secondary
+                                        onClicked: root.fvPost({ type: "config", settings: { authorMayDecide: true } }, "The author may decide too") }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             Item { visible: root.showSettings || root.mode === "home" || root.mode === "import"; Layout.fillHeight: true; Layout.fillWidth: true }
         }
     }
@@ -4636,6 +4971,37 @@ Item {
             spacing: 8
             LogosIcon { Layout.preferredWidth: 14; Layout.preferredHeight: 14; source: LogosIcons.check; color: Theme.palette.success }
             LogosText { id: toastText; Layout.maximumWidth: root.width - 160; wrapMode: Text.WordWrap; textFormat: Text.PlainText; font.pixelSize: 13; text: root.toast }
+        }
+    }
+
+    // "Send for review…": a review document from the open draft
+    Rectangle {
+        anchors.fill: parent
+        visible: root.fvNewOpen
+        z: 998
+        color: Qt.rgba(0, 0, 0, 0.55)
+        MouseArea { anchors.fill: parent; onClicked: root.fvNewOpen = false }
+        Rectangle {
+            anchors.centerIn: parent
+            width: Math.min(560, parent.width - 60); height: fvNewCol.implicitHeight + 40
+            radius: Theme.spacing.radiusLarge; color: Theme.palette.surfaceRaised; border.color: Theme.palette.borderSubtle
+            MouseArea { anchors.fill: parent }
+            ColumnLayout {
+                id: fvNewCol
+                anchors { left: parent.left; right: parent.right; top: parent.top; margins: 20 }
+                spacing: 10
+                LogosText { Layout.fillWidth: true; textFormat: Text.PlainText; font.pixelSize: 16; font.weight: Theme.typography.weightBold
+                            text: "Send “" + (root.draft ? root.draft.title || "Untitled" : "") + "” for review" }
+                Hint { text: "Makes a review document from this draft's text, owned by you. You get a link to hand to agents and people (it carries the key: whoever has it can read and comment). They comment and suggest; you decide, and give roles under People & settings. Your draft stays as it is." }
+                Field { id: fvNewLoc; Layout.fillWidth: true; placeholderText: "Where: empty = a new folder on the mesh file server (files.pi5); or dir:/path, or https://…" }
+                RowLayout {
+                    Item { Layout.fillWidth: true }
+                    LogosButton { compact: true; text: "Cancel"; onClicked: root.fvNewOpen = false }
+                    LogosButton { compact: true; variant: LogosButton.Variant.Primary; enabled: !root.busyWith("fvnew")
+                        text: root.busyWith("fvnew") ? "Creating…" : "Create and copy link"
+                        onClicked: root.fvSendForReview(fvNewLoc.text.trim()) }
+                }
+            }
         }
     }
 

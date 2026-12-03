@@ -56,6 +56,20 @@ Window {
         }
     }
 
+    function fvState() {
+        var V = "e49f8bda3dcb787c1111111111111111111111111111111111111111111111aa", A = "8d61e1b6cd8222da2222222222222222222222222222222222222222222222bb", R = "37c6adfade5d80fc3333333333333333333333333333333333333333333333cc"
+        return {
+            title: "Logos Circles research", owner: V, settings: { authorMayDecide: false },
+            participants: [{ key: V, role: "owner", name: "vaclav", kind: "person" }, { key: A, role: "author", name: "research-agent", kind: "agent" }, { key: R, role: "reviewer", name: "review-agent", kind: "agent" }],
+            head: { id: "6593d6d65f", author: A, at: Date.now() - 600000, message: "applied the reviewer's wording", parent: "r1" },
+            markdown: "# Logos Circles\n\nLogos is a modular, privacy-first technology stack.\n\nThere are 60 active Circles in 39 countries.\n\nCircles meet monthly.\n",
+            forks: [], revisions: [{ id: "r1", author: A, at: Date.now() - 3600000, message: "first draft" }, { id: "6593d6d65f", author: A, at: Date.now() - 600000, message: "applied the reviewer's wording" }],
+            threads: [
+                { id: "843b20d5bf", type: "suggest", author: R, status: "accepted", find: "Logos is a stack.", replace: "Logos is a modular, privacy-first technology stack.", why: "too vague", inHead: false, replies: [], decision: { verdict: "accepted", by: V, reason: "yes" } },
+                { id: "4b1d7e6399", type: "comment", author: R, status: "open", quote: "Circles meet monthly.", text: "Source? The handbook says it varies by Circle.", inHead: true, replies: [{ author: A, text: "Fair: I'll check the handbook." }], decision: null },
+                { id: "41b1027e3e", type: "suggest", author: R, status: "open", find: "There are 60 active Circles in 39 countries.", replace: "Logos lists 60 active Circles in 39 countries (as of December 2026).", why: "date the number", inHead: true, replies: [], decision: null }],
+            ignored: [], me: { key: V, role: win.mode === "fvdocreviewer" ? "reviewer" : "owner" }, unreadable: 0 }
+    }
     function draft() {
         var md = "# Logos plan\n\nWe go **self-sovereign**: [Logos](https://logos.co).\n\n## Steps\n\n- IPFS node module\n- Logos Storage\n  - copy blocks\n\n1. edit\n2. publish\n\n> no servers\n\n```\nfvbc://ipfs/bafk…\n```\n\n| what | where |\n|---|---|\n| blocks | IPFS + Storage |\n"
         return { id: "abc123", title: "Logos plan", markdown: md, sourceUrl: "", preview: win.previewOf(), published: (mode === "edit" || (mode.indexOf("pin") === 0 && mode !== "pinname")) ? { link: "fvbc://ipfs/bafkreiexample#key=k", at: 1792700000000 } : null, pinned: win.pinned,
@@ -169,6 +183,13 @@ Window {
             return { ok: true }
         }
         if (method === "diagram") return { ok: true, jobId: args[0].indexOf("BROKEN") >= 0 ? "jdiagbad" : "jdiag" }
+        if (method === "fvdoc_open") { console.log("FVDOC_OPEN", args[0]); return { ok: true, jobId: "jfvopen" } }
+        if (method === "fvdoc_post") { console.log("FVDOC_POST", args[1]); return { ok: true, jobId: "jfvpost" } }
+        if (method === "fvdoc_apply") { console.log("FVDOC_APPLY", args[1]); return { ok: true, jobId: "jfvpost" } }
+        if (method === "fvdoc_revision") { return { ok: true, jobId: "jfvrev" } }
+        if (method === "job" && args[0] === "jfvopen") return { ok: true, state: "done", result: win.fvState() }
+        if (method === "job" && args[0] === "jfvpost") return { ok: true, state: "done", result: { id: "abc123", counted: true, rev: "r3" } }
+        if (method === "job" && args[0] === "jfvrev") return { ok: true, state: "done", result: { markdown: "# Logos Circles\n\nLogos is a stack.\n", diff: "+ Logos is a modular, privacy-first technology stack.\n- Logos is a stack.\n" } }
         if (method === "pin_identity") return { ok: true, key: "5f1c0a7e".repeat(8), nameEntry: "logos-pin.key", hub: { key: "cabe0c21", storagePeer: "16Uiu2HAmKRR", storageAddr: "/ip4/128.140.55.128/tcp/8499" } }
         if (method === "pin_keep") { console.log("PIN_KEEP", args[0]); return { ok: true, jobId: "jpin" } }
         if (method === "job" && args[0] === "jpin") {
@@ -224,6 +245,11 @@ Window {
             else if (win.mode === "localfiles") { it.section = "files"; it.showPortal("") }
             else if (win.mode === "import") { it.section = "files"; it.mode = "import" }
             else if (win.mode === "confirmdel") { it.section = "drafts"; it.openDraft("abc123"); Qt.callLater(function () { it.confirm("Delete “Logos plan”?", "It is deleted from this device, with its AI chat. This cannot be undone. The published copy stays where it was published.", "Delete", function () { console.log("DELETED") }) }) }
+            else if (win.mode === "fvdoc" || win.mode === "fvdocrevs" || win.mode === "fvdocpeople" || win.mode === "fvdocreviewer") {
+                it.openFvdoc("fvdoc:dir:/tmp/x#key=AAAA")
+                if (win.mode === "fvdocrevs") Qt.callLater(function () { it.fvPanelRevisions = true; it.fvShowRevision({ id: "r1", author: "8d61e1b6cd8222da2222222222222222222222222222222222222222222222bb", at: 1, message: "first draft" }) })
+                if (win.mode === "fvdocpeople") Qt.callLater(function () { it.fvPanelSettings = true })
+            }
             else if (win.mode === "pin" || win.mode === "pinrefused" || win.mode === "pinbusy" || win.mode === "pinnamerefused") { it.section = "drafts"; it.openDraft("abc123"); Qt.callLater(function () { Qt.callLater(function () { it.pinDraft() }) }) }
             else if (win.mode === "edit" || win.mode === "editslides" || win.mode === "wysiwyg" || win.mode === "shared" || win.mode === "sharedcatchup" || win.mode === "sharedmd" || win.mode === "editmd" || win.mode === "editai" || win.mode === "editaiapply" || win.mode === "editmdai" || win.mode === "aiunavail" || win.mode === "chat" || win.mode === "chatmd" || win.mode === "chatapply" || win.mode === "chatstateless" || win.mode === "chatprose" || win.mode === "chatbadjson" || win.mode === "chatreset" || win.mode === "chatstream" || win.mode === "chatdelta" || win.mode === "chatprovider" || win.mode === "chatapi" || win.mode === "chatlinks") {
                 it.section = "drafts"; it.openDraft("abc123")

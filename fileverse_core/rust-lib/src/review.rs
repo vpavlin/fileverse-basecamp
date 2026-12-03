@@ -464,6 +464,74 @@ pub fn rev_item(parent: Option<&str>, markdown: &str, message: &str) -> Value {
             "content": hex::encode(Sha256::digest(markdown.as_bytes()))[..32].to_string() })
 }
 
+
+/// Who writes: a key, and the name and kind it introduces itself with.
+pub struct Writer<'a> {
+    pub key: &'a SigningKey,
+    pub name: &'a str,
+    pub kind: &'a str,
+}
+
+/// Sign and write an item, and a `join` first if this key hasn't introduced itself in the
+/// document. Returns the item's id.
+pub fn post(store: &dyn Store, doc_key: &[u8; 32], me: &Writer, items: &[Value], item: Value, at: u64) -> Result<String, String> {
+    let mine = hex::encode(me.key.verifying_key().to_bytes());
+    if item["type"] != "join" && !items.iter().any(|i| i["type"] == "join" && i["author"] == mine.as_str()) {
+        let j = sign_item(me.key, json!({ "type": "join", "name": me.name, "kind": me.kind }), at);
+        write_item(store, doc_key, &j)?;
+    }
+    let it = sign_item(me.key, item, at + 1);
+    write_item(store, doc_key, &it)
+}
+
+/// Apply suggestions (by full id) to the newest revision: the new Markdown, and for each
+/// suggestion whether it was already accepted. Refuses comments, declined suggestions and
+/// suggestions whose text is no longer there exactly once.
+pub fn apply_suggestions(state: &Value, ids: &[String]) -> Result<(String, Vec<(String, bool)>), String> {
+    let mut md = state["markdown"].as_str().unwrap_or("").to_string();
+    let threads = state["threads"].as_array().cloned().unwrap_or_default();
+    let mut applied = vec![];
+    for id in ids {
+        let short = &id[..id.len().min(10)];
+        let t = threads.iter().find(|t| t["id"] == id.as_str()).ok_or(format!("{short}: not a suggestion in this document"))?;
+        if t["type"] != "suggest" {
+            return Err(format!("{short}: a comment, not a suggestion: edit the text and write a revision"));
+        }
+        if t["status"] == "declined" {
+            return Err(format!("{short}: declined"));
+        }
+        md = apply_edit(&md, t["find"].as_str().unwrap_or(""), t["replace"].as_str().unwrap_or(""))
+            .ok_or(format!("{short}: its text isn't in the newest revision exactly once any more"))?;
+        applied.push((id.clone(), t["status"] == "accepted"));
+    }
+    Ok((md, applied))
+}
+
+/// A line diff between two texts: "+ " added, "- " removed lines.
+pub fn line_diff(a: &str, b: &str) -> String {
+    let (a, b): (Vec<&str>, Vec<&str>) = (a.lines().collect(), b.lines().collect());
+    let mut lcs = vec![vec![0usize; b.len() + 1]; a.len() + 1];
+    for i in (0..a.len()).rev() {
+        for j in (0..b.len()).rev() {
+            lcs[i][j] = if a[i] == b[j] { lcs[i + 1][j + 1] + 1 } else { lcs[i + 1][j].max(lcs[i][j + 1]) };
+        }
+    }
+    let (mut i, mut j, mut o) = (0, 0, String::new());
+    while i < a.len() || j < b.len() {
+        if i < a.len() && j < b.len() && a[i] == b[j] {
+            i += 1;
+            j += 1;
+        } else if j < b.len() && (i == a.len() || lcs[i][j + 1] >= lcs[i + 1][j]) {
+            o += &format!("+ {}\n", b[j]);
+            j += 1;
+        } else {
+            o += &format!("- {}\n", a[i]);
+            i += 1;
+        }
+    }
+    o
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

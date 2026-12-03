@@ -95,15 +95,8 @@ fn me_hex(me: &Me) -> String {
     hex::encode(me.key.verifying_key().to_bytes())
 }
 
-/// Write an item, and a `join` first if this identity hasn't introduced itself in the document.
 fn post(store: &dyn Store, link: &Link, me: &Me, items: &[Value], item: Value) -> Result<String, String> {
-    let mine = me_hex(me);
-    if !items.iter().any(|i| i["type"] == "join" && i["author"] == mine) && item["type"] != "join" {
-        let j = review::sign_item(&me.key, json!({ "type": "join", "name": me.name, "kind": me.kind }), now());
-        review::write_item(store, &link.key, &j)?;
-    }
-    let it = review::sign_item(&me.key, item, now());
-    review::write_item(store, &link.key, &it)
+    review::post(store, &link.key, &review::Writer { key: &me.key, name: &me.name, kind: &me.kind }, items, item, now())
 }
 
 fn load(link: &Link) -> Result<(Box<dyn Store>, Vec<Value>), String> {
@@ -194,31 +187,6 @@ fn read_file_arg(path: &str) -> Result<String, String> {
         return Ok(s);
     }
     std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))
-}
-
-fn line_diff(a: &str, b: &str) -> String {
-    let (a, b): (Vec<&str>, Vec<&str>) = (a.lines().collect(), b.lines().collect());
-    // longest common subsequence, then walk it
-    let mut lcs = vec![vec![0usize; b.len() + 1]; a.len() + 1];
-    for i in (0..a.len()).rev() {
-        for j in (0..b.len()).rev() {
-            lcs[i][j] = if a[i] == b[j] { lcs[i + 1][j + 1] + 1 } else { lcs[i + 1][j].max(lcs[i][j + 1]) };
-        }
-    }
-    let (mut i, mut j, mut o) = (0, 0, String::new());
-    while i < a.len() || j < b.len() {
-        if i < a.len() && j < b.len() && a[i] == b[j] {
-            i += 1;
-            j += 1;
-        } else if j < b.len() && (i == a.len() || lcs[i][j + 1] >= lcs[i + 1][j]) {
-            o += &format!("+ {}\n", b[j]);
-            j += 1;
-        } else {
-            o += &format!("- {}\n", a[i]);
-            i += 1;
-        }
-    }
-    if o.is_empty() { "(no differences)\n".into() } else { o }
 }
 
 fn run() -> Result<(), String> {
@@ -313,7 +281,8 @@ fn run() -> Result<(), String> {
                 Some(t) => review::revision_markdown(&items, &resolve_id(&items, &t)?).ok_or("--to is not a revision")?,
                 None => review::fold(&items)?["markdown"].as_str().unwrap_or("").to_string(),
             };
-            print!("{}", line_diff(&from, &to));
+            let d = review::line_diff(&from, &to);
+            print!("{}", if d.is_empty() { "(no differences)\n".to_string() } else { d });
         }
         "revise" => {
             let me = identity()?;
@@ -380,22 +349,8 @@ fn run() -> Result<(), String> {
             let message = a.opt("--message");
             let (store, items) = load(&link)?;
             let st = review::fold(&items)?;
-            let mut md = st["markdown"].as_str().unwrap_or("").to_string();
-            let threads = st["threads"].as_array().cloned().unwrap_or_default();
-            let mut applied = vec![];
-            for short in a.need("--to")?.split(',') {
-                let id = resolve_id(&items, short.trim())?;
-                let t = threads.iter().find(|t| t["id"] == id.as_str()).ok_or(format!("{short}: not a suggestion"))?;
-                if t["type"] != "suggest" {
-                    return Err(format!("{short}: a comment, not a suggestion: edit the text and use revise"));
-                }
-                if t["status"] == "declined" {
-                    return Err(format!("{short}: declined"));
-                }
-                md = review::apply_edit(&md, t["find"].as_str().unwrap_or(""), t["replace"].as_str().unwrap_or(""))
-                    .ok_or(format!("{short}: its text isn't in the newest revision exactly once any more"))?;
-                applied.push((id, t["status"] == "accepted"));
-            }
+            let ids = a.need("--to")?.split(',').map(|x| resolve_id(&items, x.trim())).collect::<Result<Vec<_>, _>>()?;
+            let (md, applied) = review::apply_suggestions(&st, &ids)?;
             let msg = message.unwrap_or_else(|| format!("applied {} suggestion(s)", applied.len()));
             let rev = post(store.as_ref(), &link, &me, &items, review::rev_item(st["head"]["id"].as_str(), &md, &msg))?;
             let items2 = review::read_items(store.as_ref(), &link.key)?.0;

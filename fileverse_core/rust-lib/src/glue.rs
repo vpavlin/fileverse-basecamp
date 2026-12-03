@@ -34,7 +34,7 @@ use crate::backup::{self, PortalKeys};
 use crate::chain::{self, Rpc, GNOSIS_CHAIN_ID};
 use crate::ipfs::{BlockSource, Cid, Gateways, DEFAULT_GATEWAYS};
 use crate::node::{self, Node};
-use crate::{b64, doc, md, pin, publish, rich, viewer};
+use crate::{b64, doc, md, pin, publish, review, rich, viewer};
 use sha2::{Digest, Sha256};
 
 pub trait FileverseCoreModule: Send + Sync + 'static {
@@ -140,6 +140,24 @@ pub trait FileverseCoreModule: Send + Sync + 'static {
     /// over Logos Delivery and wait for the hub's signed answer. Returns a job:
     /// `{ state: "kept"|"refused"|"failed", why, kept, until }`; the draft records it as `pinned`.
     fn pin_keep(&self, draft_id: String) -> String;
+    /// Review documents (fvdoc, docs/FVDOC.md): this installation's key and the name it signs
+    /// with (Settings), `{ ok, key, name }`.
+    fn fvdoc_identity(&self) -> String;
+    /// Open a review document (`fvdoc:<location>#key=...`). Returns a job: the folded state,
+    /// plus `me: { key, role }`.
+    fn fvdoc_open(&self, link: String) -> String;
+    /// Sign and write an item (comment, suggest, reply, decide, rev, config) to the document.
+    /// Returns a job: `{ id, counted }` (counted false: this key's role may not write it).
+    fn fvdoc_post(&self, link: String, item_json: String) -> String;
+    /// Apply suggestions (`ids_json`: an array of ids) in a new revision, and mark the ones
+    /// not yet accepted as accepted. Returns a job: `{ rev, counted }`.
+    fn fvdoc_apply(&self, link: String, ids_json: String, message: String) -> String;
+    /// One revision's Markdown and its line diff to the newest revision. Returns a job.
+    fn fvdoc_revision(&self, link: String, rev_id: String) -> String;
+    /// Create a review document at `location` (empty: a new folder on the mesh file server),
+    /// owned by this installation, with a first revision. `roles_json`: `{ key: role }`.
+    /// Returns a job: `{ link }`.
+    fn fvdoc_new(&self, location: String, title: String, markdown: String, roles_json: String, author_may_decide: bool) -> String;
     /// The visual editor's HTML as Markdown (as `draft_save_rich` would store it), for a
     /// draft whose text another module keeps: `{ markdown }`.
     fn rich_md(&self, draft_id: String, html: String) -> String;
@@ -800,6 +818,18 @@ impl Drop for NodeUse {
                 stop_ipfs_module();
             }
         });
+    }
+}
+
+impl FileverseCoreModuleImpl {
+    /// This installation's review-document key (`fvdoc-key`, mode 600) and the name it signs
+    /// with (Settings → Review documents; "Fileverse user" until set).
+    fn fvdoc_me(&self) -> Result<(ed25519_dalek::SigningKey, String), String> {
+        let s = self.state.lock().unwrap();
+        let path = s.path("fvdoc-key").ok_or("no data directory")?;
+        let name = s.prefs.get("fvdocName").and_then(Value::as_str).map(str::trim).filter(|n| !n.is_empty()).unwrap_or("Fileverse user").to_string();
+        drop(s);
+        Ok((pin::load_or_create_key(&path)?, name))
     }
 }
 
@@ -1996,6 +2026,158 @@ impl FileverseCoreModule for FileverseCoreModuleImpl {
                 d["pinned"] = pinned;
                 write_private(&path, &d.to_string());
             },
+        )
+    }
+
+    fn fvdoc_identity(&self) -> String {
+        match self.fvdoc_me() {
+            Ok((k, name)) => json!({ "ok": true, "key": hex::encode(k.verifying_key().to_bytes()), "name": name }).to_string(),
+            Err(e) => err(e),
+        }
+    }
+
+    fn fvdoc_open(&self, link: String) -> String {
+        let link = match review::Link::parse(&link) {
+            Ok(l) => l,
+            Err(e) => return err(e),
+        };
+        let me = match self.fvdoc_me() {
+            Ok((k, _)) => hex::encode(k.verifying_key().to_bytes()),
+            Err(e) => return err(e),
+        };
+        self.run_job(
+            move |_me, _job| {
+                let store = review::store_for(&link.location)?;
+                let (items, bad) = review::read_items(store.as_ref(), &link.key)?;
+                let mut st = review::fold(&items)?;
+                let role = st["participants"].as_array().and_then(|ps| ps.iter().find(|p| p["key"] == me.as_str())).and_then(|p| p["role"].as_str())
+                    .unwrap_or("reviewer").to_string();
+                st["me"] = json!({ "key": me, "role": role });
+                st["unreadable"] = json!(bad);
+                Ok(st)
+            },
+            |_, _| {},
+        )
+    }
+
+    fn fvdoc_post(&self, link: String, item_json: String) -> String {
+        let link = match review::Link::parse(&link) {
+            Ok(l) => l,
+            Err(e) => return err(e),
+        };
+        let item: Value = match serde_json::from_str(&item_json) {
+            Ok(v @ Value::Object(_)) => v,
+            _ => return err("the item must be a JSON object"),
+        };
+        if !["comment", "suggest", "reply", "decide", "rev", "config"].contains(&item["type"].as_str().unwrap_or("")) {
+            return err("not an item Fileverse writes");
+        }
+        let (key, name) = match self.fvdoc_me() {
+            Ok(x) => x,
+            Err(e) => return err(e),
+        };
+        self.run_job(
+            move |_me, _job| {
+                let store = review::store_for(&link.location)?;
+                let (items, _) = review::read_items(store.as_ref(), &link.key)?;
+                let mut item = item;
+                // a revision names the newest one as its parent, and carries its content hash
+                if item["type"] == "rev" {
+                    let st = review::fold(&items)?;
+                    item = review::rev_item(st["head"]["id"].as_str(), item["markdown"].as_str().unwrap_or(""), item["message"].as_str().unwrap_or(""));
+                }
+                let w = review::Writer { key: &key, name: &name, kind: "person" };
+                let id = review::post(store.as_ref(), &link.key, &w, &items, item, now_ms())?;
+                let (items2, _) = review::read_items(store.as_ref(), &link.key)?;
+                let counted = !review::fold(&items2)?["ignored"].as_array().is_some_and(|ig| ig.iter().any(|i| i["id"] == id.as_str()));
+                Ok(json!({ "id": id, "counted": counted }))
+            },
+            |_, _| {},
+        )
+    }
+
+    fn fvdoc_apply(&self, link: String, ids_json: String, message: String) -> String {
+        let link = match review::Link::parse(&link) {
+            Ok(l) => l,
+            Err(e) => return err(e),
+        };
+        let ids: Vec<String> = match serde_json::from_str(&ids_json) {
+            Ok(v) => v,
+            Err(_) => return err("ids must be a JSON array of strings"),
+        };
+        let (key, name) = match self.fvdoc_me() {
+            Ok(x) => x,
+            Err(e) => return err(e),
+        };
+        self.run_job(
+            move |_me, _job| {
+                let store = review::store_for(&link.location)?;
+                let (items, _) = review::read_items(store.as_ref(), &link.key)?;
+                let st = review::fold(&items)?;
+                let (md, applied) = review::apply_suggestions(&st, &ids)?;
+                let w = review::Writer { key: &key, name: &name, kind: "person" };
+                let msg = if message.trim().is_empty() { format!("applied {} suggestion(s)", applied.len()) } else { message };
+                let rev = review::post(store.as_ref(), &link.key, &w, &items, review::rev_item(st["head"]["id"].as_str(), &md, &msg), now_ms())?;
+                let (items2, _) = review::read_items(store.as_ref(), &link.key)?;
+                for (id, already) in &applied {
+                    if !already {
+                        review::post(store.as_ref(), &link.key, &w, &items2, json!({ "type": "decide", "to": id, "verdict": "accepted", "reason": "applied", "revision": rev }), now_ms())?;
+                    }
+                }
+                let (items3, _) = review::read_items(store.as_ref(), &link.key)?;
+                let counted = !review::fold(&items3)?["ignored"].as_array().is_some_and(|ig| ig.iter().any(|i| i["id"] == rev.as_str()));
+                Ok(json!({ "rev": rev, "counted": counted }))
+            },
+            |_, _| {},
+        )
+    }
+
+    fn fvdoc_revision(&self, link: String, rev_id: String) -> String {
+        let link = match review::Link::parse(&link) {
+            Ok(l) => l,
+            Err(e) => return err(e),
+        };
+        self.run_job(
+            move |_me, _job| {
+                let store = review::store_for(&link.location)?;
+                let (items, _) = review::read_items(store.as_ref(), &link.key)?;
+                let md = review::revision_markdown(&items, &rev_id).ok_or("no such revision")?;
+                let head = review::fold(&items)?["markdown"].as_str().unwrap_or("").to_string();
+                Ok(json!({ "markdown": md, "diff": review::line_diff(&md, &head) }))
+            },
+            |_, _| {},
+        )
+    }
+
+    fn fvdoc_new(&self, location: String, title: String, markdown: String, roles_json: String, author_may_decide: bool) -> String {
+        let roles: serde_json::Map<String, Value> = if roles_json.trim().is_empty() { serde_json::Map::new() } else {
+            match serde_json::from_str(&roles_json) {
+                Ok(Value::Object(m)) => m,
+                _ => return err("roles must be a JSON object {key: role}"),
+            }
+        };
+        let (key, name) = match self.fvdoc_me() {
+            Ok(x) => x,
+            Err(e) => return err(e),
+        };
+        let location = if location.trim().is_empty() { format!("mesh:projects/fvdoc-{}", hex::encode(rand::random::<[u8; 6]>())) } else { location.trim().to_string() };
+        self.run_job(
+            move |_me, _job| {
+                let link = review::Link { location, key: rand::random() };
+                let store = review::store_for(&link.location)?;
+                if !store.list()?.is_empty() {
+                    return Err(format!("{} already holds files", link.location));
+                }
+                let doc = review::sign_item(&key, json!({ "type": "doc", "title": title, "ownerName": name, "ownerKind": "person",
+                    "roles": roles, "settings": { "authorMayDecide": author_may_decide } }), now_ms());
+                review::write_item(store.as_ref(), &link.key, &doc)?;
+                if !markdown.trim().is_empty() {
+                    let w = review::Writer { key: &key, name: &name, kind: "person" };
+                    review::post(store.as_ref(), &link.key, &w, &[], review::rev_item(None, &markdown, "first revision"), now_ms())?;
+                }
+                Ok(json!({ "link": link.to_string_full() }))
+            },
+            |_, _| {},
         )
     }
 
