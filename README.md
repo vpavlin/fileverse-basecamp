@@ -75,6 +75,8 @@ What it does (core 0.20, view 0.24):
 
 Tested: see [docs/TESTING.md](docs/TESTING.md).
 
+Decisions and their reasons: [docs/adr/](docs/adr/README.md).
+
 Not yet: comments, version history, private (gate) shares, workspace files on Fileverse's
 private IPFS lane, images, writing back to Fileverse's chain records, pictures in shared drafts. See
 [docs/PLAN.md](docs/PLAN.md).
