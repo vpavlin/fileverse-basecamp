@@ -1,6 +1,6 @@
 # ADR 0004: Documents written and reviewed by agents and people
 
-Status: proposed, for review with vpavlin. Date: 2026-12-03.
+Status: accepted (reviewed with vpavlin 2026-12-03); stage 1 next. Date: 2026-12-03.
 
 ## Context
 
@@ -56,8 +56,12 @@ agent can do the same with a small library.
 
 ### 2. People decide
 
-- Only `owner` and `editor` (people) accept or decline, unless the owner lets the author
-  agent decide on suggestions addressed to it. That is a per-document setting, off by default.
+- Each document carries a **workflow setting**, set by the owner:
+  - who receives a reviewer's suggestions: by default the author agent and the people alike;
+  - whether the author agent may only reply to them (the default), or also accept or decline
+    them and apply accepted ones in a new revision.
+  People (`owner`, `editor`) can always accept, decline and apply.
+- The author agent always sees reviewers' items and can reply in their threads.
 - Every decision records who, why and into which revision, so the review log is the audit trail.
 - Removing a participant ignores their later items; their earlier ones stay visible.
 
@@ -105,12 +109,16 @@ from a revision and ends by saving a new revision.
 - **Suggestions as direct edits with history** ("track changes"): needs a merge engine for
   concurrent edits; suggestion cards reuse what AI chat already has.
 
-## Open questions for review
+## Answers from the review (2026-12-03)
 
-1. Mesh store: files.pi5 (`publish_file`, http://files.pi5.office.mesh). How do agents and
-   Fileverse list a folder's files, and can a Basecamp outside the mesh reach it (this atlas
-   container can't resolve the name)?
-2. Should the reviewer agent's suggestions go straight to the author agent, or always wait for a
-   person first?
-3. Keys: the agents' own keys for now, Logos accounts later (ADR 0003 notes)?
-4. Where the document key is shared with the agents: in the task message to each agent?
+1. **Mesh only for stage 1.** files.pi5 is reachable on the mesh only, and that is fine: stage 1
+   is for agents and people on the mesh. A Basecamp outside the mesh is the point where stage 2
+   starts, with Logos Storage as the public network.
+2. **Reviewer suggestions** go straight to the author agent, which sees them and can reply.
+   Whether it may accept and apply them is the per-document workflow setting (Decision 2).
+3. **Keys:** each agent signs with a key of its own, kept locally. Logos accounts may come later.
+4. **Handing documents to agents is out of scope for Fileverse.** A person gives an agent the
+   document's link, which carries the key after `#`, through the agents' own channel (e.g. the
+   shrooms mesh: "review this document for XYZ", or "write a document about XYZ, then hand it to
+   a reviewer"). Fileverse is the document; agent-to-agent talk stays in the agent system, and
+   Fileverse's own AI features stay as they are (ADR 0002).
