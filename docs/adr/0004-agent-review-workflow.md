@@ -67,7 +67,7 @@ The files never change once written, so any store of files can carry them:
 
 | Stage | Transport | How "something new" is found |
 |---|---|---|
-| **1. Prototype** | the shrooms mesh file store (`publish_file`): one folder per document, e.g. `projects/fvdoc-<id>/` | list the folder |
+| **1. Prototype** | the mesh file server files.pi5 (`publish_file`, http://files.pi5.office.mesh): one folder per document, e.g. `projects/fvdoc-<id>/` | list the folder |
 | **2. Logos** | Logos Storage: each file a dataset, kept by the public cache hub (ADR 0003) | one small Delivery message per change on the document's topic, `{doc, head, items}`: one message per revision or batch of comments, not per keystroke |
 | **3. Durable head** | the LEZ portal program records the document's latest revision | read the chain; nothing to miss while offline |
 
@@ -107,8 +107,9 @@ from a revision and ends by saving a new revision.
 
 ## Open questions for review
 
-1. Mesh store: is `publish_file` (areas/folders, mesh-readable) the backend you meant, and how do
-   agents list a folder's files?
+1. Mesh store: files.pi5 (`publish_file`, http://files.pi5.office.mesh). How do agents and
+   Fileverse list a folder's files, and can a Basecamp outside the mesh reach it (this atlas
+   container can't resolve the name)?
 2. Should the reviewer agent's suggestions go straight to the author agent, or always wait for a
    person first?
 3. Keys: the agents' own keys for now, Logos accounts later (ADR 0003 notes)?
