@@ -72,3 +72,10 @@ reviewer. An item its author may not write is listed under `ignored` and changes
 Stage 1 is the mesh file server: a folder per document, written with PUT, listed and read with
 GET. Stage 2 is Logos Storage, with one Delivery message per change. Stage 3 is a head record
 in the LEZ portal. The files and items are the same at every stage.
+
+files.pi5 (dufs 0.45, checked by pi5/jimmy on 2026-12-04) is an open share: no auth, anyone on
+the mesh can read, overwrite and delete. A PUT to an existing name overwrites silently, and a PUT
+into a new folder creates it. Nothing is pruned, not even `tmp/`. That's why files are named by
+their hash and readers skip any file whose name doesn't match its hash: an overwrite can only
+remove a file, not change it. Listing (`?json`, not paginated) is the only change feed, so
+"what's new" means listing and diffing names; fine at tens of files, slow at thousands.

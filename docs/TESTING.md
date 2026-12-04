@@ -1,5 +1,20 @@
 # What was tested, and how to repeat it
 
+## view 0.25.2: review document tabs and automatic updates (2026-12-04)
+
+vpavlin's first real review on lan03: the review was in the document, but "Revisions" was
+switched on, and nothing showed it was a switch hiding the review. Now the right column has
+three tabs, Review (open count) · Revisions (count) · People, the selected one filled, and
+opening a document starts on Review. While a document is open, it is read again every 30 s
+(a quiet job: no busy state, no error toast); the view updates only if something changed, says
+"A new comment arrived" / "A new revision arrived", and skips the check while a passage is
+selected or a field you're typing in has text.
+
+Harness: `fvdocreal` (the real test-review state from files.pi5, /tmp/fvreal.json),
+`fvdocauto` (same state: no toast; one more thread: "A new comment arrived", 4 threads),
+`fvdocrevs`, `fvdocpeople` (tabs set after the open finishes). View-only: packaged for all three
+platforms here with `lgx add`, no CI.
+
 ## core 0.21.0 + view 0.25.0: review documents in Fileverse (2026-12-03)
 
 ADR 0004 stage 1, the Fileverse side. Core: fvdoc_identity / open / post / apply / revision /

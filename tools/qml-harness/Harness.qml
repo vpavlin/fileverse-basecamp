@@ -57,8 +57,9 @@ Window {
     }
 
     function fvState() {
+        if (win.mode === "fvdocreal") { var x = new XMLHttpRequest(); x.open("GET", "file:///tmp/fvreal.json", false); x.send(); var st = JSON.parse(x.responseText); st.me = { key: st.owner, role: "owner" }; st.unreadable = 0; return st }
         var V = "e49f8bda3dcb787c1111111111111111111111111111111111111111111111aa", A = "8d61e1b6cd8222da2222222222222222222222222222222222222222222222bb", R = "37c6adfade5d80fc3333333333333333333333333333333333333333333333cc"
-        return {
+        var st = {
             title: "Logos Circles research", owner: V, settings: { authorMayDecide: false },
             participants: [{ key: V, role: "owner", name: "vaclav", kind: "person" }, { key: A, role: "author", name: "research-agent", kind: "agent" }, { key: R, role: "reviewer", name: "review-agent", kind: "agent" }],
             head: { id: "6593d6d65f", author: A, at: Date.now() - 600000, message: "applied the reviewer's wording", parent: "r1" },
@@ -69,6 +70,8 @@ Window {
                 { id: "4b1d7e6399", type: "comment", author: R, status: "open", quote: "Circles meet monthly.", text: "Source? The handbook says it varies by Circle.", inHead: true, replies: [{ author: A, text: "Fair: I'll check the handbook." }], decision: null },
                 { id: "41b1027e3e", type: "suggest", author: R, status: "open", find: "There are 60 active Circles in 39 countries.", replace: "Logos lists 60 active Circles in 39 countries (as of December 2026).", why: "date the number", inHead: true, replies: [], decision: null }],
             ignored: [], me: { key: V, role: win.mode === "fvdocreviewer" ? "reviewer" : "owner" }, unreadable: 0 }
+        if (win.fvMore) st.threads.push({ id: "new1", type: "comment", author: R, status: "open", quote: "Circles meet monthly.", text: "Second look: still no source.", inHead: true, replies: [], decision: null })
+        return st
     }
     function draft() {
         var md = "# Logos plan\n\nWe go **self-sovereign**: [Logos](https://logos.co).\n\n## Steps\n\n- IPFS node module\n- Logos Storage\n  - copy blocks\n\n1. edit\n2. publish\n\n> no servers\n\n```\nfvbc://ipfs/bafk…\n```\n\n| what | where |\n|---|---|\n| blocks | IPFS + Storage |\n"
@@ -245,10 +248,9 @@ Window {
             else if (win.mode === "localfiles") { it.section = "files"; it.showPortal("") }
             else if (win.mode === "import") { it.section = "files"; it.mode = "import" }
             else if (win.mode === "confirmdel") { it.section = "drafts"; it.openDraft("abc123"); Qt.callLater(function () { it.confirm("Delete “Logos plan”?", "It is deleted from this device, with its AI chat. This cannot be undone. The published copy stays where it was published.", "Delete", function () { console.log("DELETED") }) }) }
-            else if (win.mode === "fvdoc" || win.mode === "fvdocrevs" || win.mode === "fvdocpeople" || win.mode === "fvdocreviewer") {
+            else if (win.mode === "fvdoc" || win.mode === "fvdocreal" || win.mode === "fvdocauto" || win.mode === "fvdocrevs" || win.mode === "fvdocpeople" || win.mode === "fvdocreviewer") {
                 it.openFvdoc("fvdoc:dir:/tmp/x#key=AAAA")
-                if (win.mode === "fvdocrevs") Qt.callLater(function () { it.fvPanelRevisions = true; it.fvShowRevision({ id: "r1", author: "8d61e1b6cd8222da2222222222222222222222222222222222222222222222bb", at: 1, message: "first draft" }) })
-                if (win.mode === "fvdocpeople") Qt.callLater(function () { it.fvPanelSettings = true })
+                fvTabTimer.start()
             }
             else if (win.mode === "pin" || win.mode === "pinrefused" || win.mode === "pinbusy" || win.mode === "pinnamerefused") { it.section = "drafts"; it.openDraft("abc123"); Qt.callLater(function () { Qt.callLater(function () { it.pinDraft() }) }) }
             else if (win.mode === "edit" || win.mode === "editslides" || win.mode === "wysiwyg" || win.mode === "shared" || win.mode === "sharedcatchup" || win.mode === "sharedmd" || win.mode === "editmd" || win.mode === "editai" || win.mode === "editaiapply" || win.mode === "editmdai" || win.mode === "aiunavail" || win.mode === "chat" || win.mode === "chatmd" || win.mode === "chatapply" || win.mode === "chatstateless" || win.mode === "chatprose" || win.mode === "chatbadjson" || win.mode === "chatreset" || win.mode === "chatstream" || win.mode === "chatdelta" || win.mode === "chatprovider" || win.mode === "chatapi" || win.mode === "chatlinks") {
@@ -304,6 +306,28 @@ Window {
         }
     }
     // AI chat: open the panel, send a message; then apply the edits and send another; then report
+    property bool fvMore: false
+    Timer {
+        id: fvTabTimer; interval: 800
+        onTriggered: {
+            var it = view.item
+            if (win.mode === "fvdocrevs") { it.fvPanelRevisions = true; it.fvShowRevision({ id: "r1", author: "8d61e1b6cd8222da2222222222222222222222222222222222222222222222bb", at: 1, message: "first draft" }) }
+            if (win.mode === "fvdocpeople") it.fvPanelSettings = true
+            if (win.mode === "fvdocauto") { it.fvAutoRefresh(); console.log("SAME_STATE_CHECKED"); fvAutoTimer.start() }
+        }
+    }
+    Timer {
+        id: fvAutoTimer; interval: 2500
+        onTriggered: {
+            var it = view.item
+            console.log("AFTER_SAME toast=[" + it.toast + "] threads=" + it.fvState.threads.length)
+            win.fvMore = true; it.fvAutoRefresh(); fvAutoTimer2.start()
+        }
+    }
+    Timer {
+        id: fvAutoTimer2; interval: 2500
+        onTriggered: { var it = view.item; console.log("AFTER_MORE toast=[" + it.toast + "] threads=" + it.fvState.threads.length) }
+    }
     Timer {
         id: chatTimer; interval: 1500
         onTriggered: { view.item.chatToggle(); view.item.chatSend("Can you make this clearer?"); chatTimer2.start() }
@@ -376,7 +400,7 @@ Window {
         }
     }
     Timer {
-        interval: String(win.args[0]) === "chatstream-end" || win.mode === "chatdelta" ? 17000 : win.mode.indexOf("chat") === 0 ? 6500 : 3500; running: true
+        interval: String(win.args[0]) === "chatstream-end" || win.mode === "chatdelta" ? 17000 : win.mode === "fvdocauto" ? 7500 : win.mode.indexOf("chat") === 0 ? 6500 : 3500; running: true
         onTriggered: {
             if (String(win.args[0]) === "chatstream-end" || win.mode === "chatdelta") { var lm = view.item.chatMsgs[view.item.chatMsgs.length - 1]; console.log("FINAL", lm.role, JSON.stringify(lm.text), "edits:", JSON.stringify((lm.edits || []).map(function (e) { return e.why })), "partial:", JSON.stringify(view.item.chatPartial), "busy:", view.item.chatBusy) }
             if (win.mode === "slides" || win.mode === "editslides" || win.mode === "slidecols" || win.mode === "diagram" || win.mode === "diagramonly") {

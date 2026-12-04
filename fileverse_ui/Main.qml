@@ -1348,7 +1348,7 @@ Item {
     }
     function openFvdoc(link) {
         root.startJob("fvdoc_open", [link], "fvdoc", function (st) {
-            root.fvState = st; root.fvLink = link; root.fvOld = null; root.fvSel = ""
+            root.fvState = st; root.fvLink = link; root.fvOld = null; root.fvSel = ""; root.fvPanelRevisions = false; root.fvPanelSettings = false
             root.mode = "fvdoc"; root.showSettings = false
             root.fvRemember(link, st.title || "Untitled")
         })
@@ -1357,6 +1357,27 @@ Item {
         if (!root.fvLink) return
         root.startJob("fvdoc_open", [root.fvLink], "fvdoc", function (st) { root.fvState = st })
     }
+    // While a review document is open, look for new comments and revisions every 30 s. Skipped
+    // while you select a passage or type in a field, so nothing you're writing is replaced.
+    property bool fvChecking: false
+    function fvAutoRefresh() {
+        var link = root.fvLink
+        if (root.mode !== "fvdoc" || !link || root.showSettings || root.fvChecking || root.busyWith("fvdoc") || root.busyWith("fvpost") || root.fvSel !== "") return
+        var w = root.Window.window, f = w ? w.activeFocusItem : null
+        if (f && f !== fvText && f.text !== undefined && String(f.text).length > 0) return
+        root.fvChecking = true
+        root.quietJob("fvdoc_open", [link], function (st) {
+            root.fvChecking = false
+            if (root.fvLink !== link || root.mode !== "fvdoc" || root.fvSel !== "") return
+            if (JSON.stringify(st) === JSON.stringify(root.fvState)) return
+            var before = ((root.fvState && root.fvState.threads) || []).length, revs = ((root.fvState && root.fvState.revisions) || []).length
+            root.fvState = st
+            var n = (st.threads || []).length - before, r = (st.revisions || []).length - revs
+            if (r > 0) root.say(r === 1 ? "A new revision arrived" : r + " new revisions arrived")
+            else if (n > 0) root.say(n === 1 ? "A new comment arrived" : n + " new comments arrived")
+        }, function () { root.fvChecking = false })
+    }
+    Timer { interval: 30000; running: root.mode === "fvdoc" && root.fvLink !== ""; repeat: true; onTriggered: root.fvAutoRefresh() }
     function fvRemember(link, title) {
         var list = root.fvRecent.filter(function (r) { return r.link !== link })
         list.unshift({ link: link, title: title, at: Date.now() })
@@ -4197,11 +4218,8 @@ Item {
                                     + " · " + (root.fvState.revisions || []).length + " revision(s) · you are " + root.fvRole
                         }
                     }
-                    LogosButton { compact: true; text: root.busyWith("fvdoc") ? "Refreshing…" : "Refresh"; enabled: !root.busyWith("fvdoc"); onClicked: root.fvRefresh() }
-                    LogosButton { compact: true; text: "Revisions"; variant: root.fvPanelRevisions ? LogosButton.Variant.Primary : LogosButton.Variant.Secondary
-                                  onClicked: { root.fvPanelRevisions = !root.fvPanelRevisions; root.fvPanelSettings = false } }
-                    LogosButton { compact: true; text: "People & settings"; variant: root.fvPanelSettings ? LogosButton.Variant.Primary : LogosButton.Variant.Secondary
-                                  onClicked: { root.fvPanelSettings = !root.fvPanelSettings; root.fvPanelRevisions = false } }
+                    LogosButton { compact: true; text: root.busyWith("fvdoc") ? "Refreshing…" : "Refresh"; enabled: !root.busyWith("fvdoc"); onClicked: root.fvRefresh()
+                                  ToolTip.visible: hovered; ToolTip.text: "New comments and revisions also show up by themselves, within 30 seconds." }
                     LogosButton { compact: true; text: "Copy link"; onClicked: root.copy(root.fvLink, "Review link")
                                   ToolTip.visible: hovered; ToolTip.text: "The link carries the key: whoever has it can read and comment. Hand it to agents and people you want in the review." }
                 }
@@ -4276,12 +4294,28 @@ Item {
                         Layout.preferredWidth: Math.min(440, root.width * 0.38); Layout.fillHeight: true
                         ColumnLayout {
                             anchors.fill: parent; anchors.margins: 12; spacing: 8
+                            // tabs: one of the three always shows, and the selected one is marked
+                            RowLayout {
+                                Layout.fillWidth: true; spacing: 6
+                                readonly property var all: (root.fvState && root.fvState.threads) || []
+                                LogosButton { compact: true; Layout.fillWidth: true
+                                              text: "Review (" + parent.all.filter(function (t) { return t.status === "open" }).length + ")"
+                                              variant: !root.fvPanelRevisions && !root.fvPanelSettings ? LogosButton.Variant.Primary : LogosButton.Variant.Secondary
+                                              onClicked: { root.fvPanelRevisions = false; root.fvPanelSettings = false } }
+                                LogosButton { compact: true; Layout.fillWidth: true
+                                              text: "Revisions (" + ((root.fvState && root.fvState.revisions) || []).length + ")"
+                                              variant: root.fvPanelRevisions ? LogosButton.Variant.Primary : LogosButton.Variant.Secondary
+                                              onClicked: { root.fvPanelRevisions = true; root.fvPanelSettings = false } }
+                                LogosButton { compact: true; Layout.fillWidth: true; text: "People"
+                                              variant: root.fvPanelSettings ? LogosButton.Variant.Primary : LogosButton.Variant.Secondary
+                                              onClicked: { root.fvPanelSettings = true; root.fvPanelRevisions = false } }
+                            }
                             // threads
                             RowLayout {
                                 visible: !root.fvPanelRevisions && !root.fvPanelSettings; Layout.fillWidth: true
                                 readonly property var all: (root.fvState && root.fvState.threads) || []
                                 LogosText { Layout.fillWidth: true; textFormat: Text.PlainText; font.pixelSize: 15; font.weight: Theme.typography.weightBold
-                                            text: "Review · " + parent.all.filter(function (t) { return t.status === "open" }).length + " open of " + parent.all.length }
+                                            text: parent.all.filter(function (t) { return t.status === "open" }).length + " open of " + parent.all.length }
                                 LogosButton { compact: true; text: root.fvShowAll ? "Open only" : "All"; onClicked: root.fvShowAll = !root.fvShowAll }
                             }
                             ListView {
@@ -4343,7 +4377,6 @@ Item {
                             Hint { visible: !root.fvPanelRevisions && !root.fvPanelSettings && fvThreads.count === 0
                                    text: (root.fvState && (root.fvState.threads || []).length) ? "Nothing open. All shows the closed ones." : "No comments or suggestions yet. Select a passage to start one, or hand the link to a reviewer." }
                             // revisions
-                            LogosText { visible: root.fvPanelRevisions; textFormat: Text.PlainText; font.pixelSize: 15; font.weight: Theme.typography.weightBold; text: "Revisions" }
                             ListView {
                                 id: fvRevs
                                 visible: root.fvPanelRevisions
@@ -4359,7 +4392,6 @@ Item {
                                 }
                             }
                             // people & settings
-                            LogosText { visible: root.fvPanelSettings; textFormat: Text.PlainText; font.pixelSize: 15; font.weight: Theme.typography.weightBold; text: "People & settings" }
                             Hint { visible: root.fvPanelSettings; text: root.fvRole === "owner" ? "You own this document. People (owner, editors) decide; the author writes revisions; reviewers comment and suggest. Anyone with the link who has no role counts as a reviewer."
                                                                                               : "Only the owner changes roles and settings." }
                             Repeater {
@@ -4392,6 +4424,7 @@ Item {
                                         onClicked: root.fvPost({ type: "config", settings: { authorMayDecide: true } }, "The author may decide too") }
                                 }
                             }
+                            Item { visible: root.fvPanelSettings; Layout.fillHeight: true }   // keeps the People tab at the top
                         }
                     }
                 }
