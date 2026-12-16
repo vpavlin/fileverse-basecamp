@@ -1687,9 +1687,23 @@ Item {
             var d = res.data || {}
             job.text = root.aiClean(String(d.text || ""))
             job.model = d.model || ""; job.privacy = d.privacy || ""; job.connector = d.connector || ""
+            root.aiNames(job, d)
             if (!job.text.trim()) { root.fail("The AI answered with no text."); return }
             root.aiResult = job
         })
+    }
+    // Who answered, for people: AI Gateway 0.2.14+ sends display names (modelName, connectorName,
+    // and node: the Routstr node that answered); older gateways and other providers send only the
+    // raw ids (model, connector). "qwen/x · Cypherpunk · standard".
+    function aiWho(o) {
+        if (!o) return ""
+        var parts = [o.modelName || o.model || "", o.node || o.connectorName || o.connector || "", o.privacy || ""]
+        return parts.filter(function (x) { return String(x) !== "" }).join(" · ")
+    }
+    function aiNames(dst, src) {
+        if (!src) return dst
+        ;["model", "modelName", "connector", "connectorName", "node", "privacy"].forEach(function (k) { if (src[k]) dst[k] = String(src[k]) })
+        return dst
     }
     // Models like to wrap answers in a code fence; the document wants the text.
     function aiClean(t) {
@@ -2058,6 +2072,7 @@ Item {
             }
             root.chatSession = { id: String(d.sessionId || ""), provider: String(d.provider || "ai_gateway_core"),
                                  model: d.model || "", privacy: d.privacy || "", connector: d.connector || "", doc: docNow, prose: false, reset: false }
+            root.aiNames(root.chatSession, d)
             root.chatTurn(true)
         })
     }
@@ -2167,8 +2182,12 @@ Item {
                 if (p.structured && !parsed) root.chatProse()   // answered, but not as the JSON asked for: prose from now on
                 if (!parsed) parsed = root.chatParse(text)
                 var m2 = root.chatMsgs.slice()
-                m2.push({ role: "assistant", raw: parsed.raw || text, text: parsed.text, edits: parsed.edits, model: r.model || sess.model || "",
-                          connector: r.connector || sess.connector || "", privacy: r.privacy || sess.privacy || "" })
+                // the job's own names win: the model or node may differ from the session's
+                var who = root.aiNames(root.aiNames({}, sess), r)
+                if (r.model && !r.modelName) delete who.modelName
+                if (r.connector && !r.connectorName) delete who.connectorName
+                delete who.privacy; who.privacy = r.privacy || sess.privacy || ""
+                m2.push(Object.assign({ role: "assistant", raw: parsed.raw || text, text: parsed.text, edits: parsed.edits }, who))
                 root.chatMsgs = m2
                 root.chatBusy = false; root.chatPartial = ""; root.chatJob = ""; root.chatPending = null
                 root.chatSave()
@@ -3649,8 +3668,7 @@ Item {
                             LogosText {
                                 Layout.fillWidth: true; textFormat: Text.PlainText; font.pixelSize: 12; color: Theme.palette.textSecondary; elide: Text.ElideRight
                                 text: root.aiResult ? ("✨ " + root.aiResult.label
-                                      + (root.aiResult.model ? " · " + root.aiResult.model : "")
-                                      + (root.aiResult.privacy ? " · " + root.aiResult.privacy : "")
+                                      + (root.aiWho(root.aiResult) ? " · " + root.aiWho(root.aiResult) : "")
                                       + " — review it, then choose where it goes") : ""
                             }
                             ScrollView {
@@ -3980,7 +3998,7 @@ Item {
                                 LogosText {
                                     visible: msgItem.modelData.role === "assistant" && !!(msgItem.modelData.model || msgItem.modelData.privacy)
                                     textFormat: Text.PlainText; font.pixelSize: 10; color: Theme.palette.textTertiary
-                                    text: (msgItem.modelData.model || "") + (msgItem.modelData.connector ? " · " + msgItem.modelData.connector : "") + (msgItem.modelData.privacy ? " · " + msgItem.modelData.privacy : "")
+                                    text: root.aiWho(msgItem.modelData)
                                 }
                                 // the AI's proposed edits
                                 Repeater {
@@ -4051,7 +4069,7 @@ Item {
                         Hint { visible: root.chatBusy && root.chatPartial === ""; text: root.chatSession ? "The AI is thinking…" : "Waiting for AI Gateway… (it asks you once to allow this chat)" }
                         Hint {
                             visible: !!root.chatSession && !root.chatBusy
-                            text: "Chat allowed in AI Gateway" + (root.chatSession && root.chatSession.model ? " · " + root.chatSession.model : "") + (root.chatSession && root.chatSession.privacy ? " · " + root.chatSession.privacy : "") + ". Closing the chat ends it."
+                            text: "Chat allowed in AI Gateway" + (root.aiWho(root.chatSession) ? " · " + root.aiWho(root.chatSession) : "") + ". Closing the chat ends it."
                         }
                         Hint { visible: !root.chatBusy && root.chatNote !== ""; color: Theme.palette.warning; text: root.chatNote }
                         Hint { visible: !root.chatBusy && root.chatMsgs.length === 0 && root.chatNote === ""; text: "Try: “What is unclear in this document?” or “Add a short introduction.”" }

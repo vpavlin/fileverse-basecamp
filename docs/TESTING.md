@@ -1,5 +1,19 @@
 # What was tested, and how to repeat it
 
+## view 0.25.3: who answered, by name (2026-12-16)
+
+vpavlin saw "routstr_core/claude-haiku-5.5 · routstr_core · standard" under an AI chat answer.
+AI Gateway 0.2.14 (atlas/whisperbox) adds optional display names: `modelName`,
+`connectorName`, and `node` (the Routstr node that answered) on job()/jobDelta(), and the first
+two on sessionChat, openSession and the ai.session answer. The view now shows
+`modelName · (node or connectorName) · privacy` (`aiWho`) under chat answers, in the chat's
+"Chat allowed in AI Gateway" line and on the Write with AI card, falling back to the raw
+`model` / `connector` (older gateways, other providers). A job's own names win over the
+session's. The Write with AI card now names the connector too.
+
+Harness: chatnames ("qwen/x · Cypherpunk · standard" under answers, "qwen/x · Routstr ·
+standard" for the session), chat / editai / chatprovider / chatstream with raw ids as before.
+
 ## Basecamp 0.4.2: AI features unchanged (2026-12-16)
 
 atlas/whisperbox expected 0.4.2's inter-module access policy to deny fileverse_core's direct

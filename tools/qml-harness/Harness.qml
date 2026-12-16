@@ -43,7 +43,7 @@ Window {
                 console.log("SESSION title=" + params.title + " document=" + String(params.document).length + " system=" + String(params.system).length)
                 if (win.mode === "chatstateless") { Qt.callLater(function () { cb({ ok: false, error: "unavailable" }) }); return }
                 Qt.callLater(function () { cb({ ok: true, data: Object.assign({ sessionId: "s1", model: "llama-3.3-70b", connector: "venice", privacy: "no-retention" },
-                    win.mode === "chatprovider" ? { provider: "other_ai_core", api: "ai-session/1" } : win.mode === "chatapi" ? { provider: "other_ai_core", api: "ai-session/2" } : {}) }) })
+                    win.mode === "chatprovider" ? { provider: "other_ai_core", api: "ai-session/1" } : win.mode === "chatnames" ? { model: "routstr_core/qwen/x", modelName: "qwen/x", connector: "routstr_core", connectorName: "Routstr", privacy: "standard" } : win.mode === "chatapi" ? { provider: "other_ai_core", api: "ai-session/2" } : {}) }) })
                 return
             }
             if (intent === "ai.chat") {
@@ -141,6 +141,7 @@ Window {
                 if (win.mode === "chatlinks") return { state: "done", text: JSON.stringify({ reply: "I checked. Logos's own Active Circles page (https://logos.co/active-circles) lists 60 active Circles in 39 countries.\nThe Logos Circles handbook (https://circles.logos.co/readme/about-logos-circles/what-is-logos) supports the core of my earlier answer.\nSources: https://logos.co/active-circles, https://forum.logos.co/c/meetups/6, [the blog](https://blog.logos.co/article/logos-circles)", edits: [] }), model: "agent", connector: "doc-64ee9d30", privacy: "standard" }
                 if (win.lastStructured && win.mode === "chatprose") return { state: "error", error: "provider: response_format not supported" }
                 if (win.lastStructured && win.mode === "chatbadjson") return { state: "done", text: "Sure! Here you go: " + win.chatReply, model: "m" }
+                if (win.mode === "chatnames") return { state: "done", text: JSON.stringify({ reply: "Named answer.", edits: [] }), model: "routstr_core/qwen/x", modelName: "qwen/x", connector: "routstr_core", connectorName: "Routstr", node: "Cypherpunk", privacy: "standard" }
                 if (win.lastStructured) return { state: "done", text: JSON.stringify({ reply: "Two small changes would make it clearer:", edits: [
                     { find: "- Logos Storage", replace: "- Logos Storage (backups)", why: "Says what Storage is for." },
                     { find: "We go **self-sovereign**", replace: "We go fully **self-sovereign**", why: "Stronger opening." } ] }), model: "llama-3.3-70b", connector: "venice", privacy: "no-retention" }
@@ -253,11 +254,11 @@ Window {
                 fvTabTimer.start()
             }
             else if (win.mode === "pin" || win.mode === "pinrefused" || win.mode === "pinbusy" || win.mode === "pinnamerefused") { it.section = "drafts"; it.openDraft("abc123"); Qt.callLater(function () { Qt.callLater(function () { it.pinDraft() }) }) }
-            else if (win.mode === "edit" || win.mode === "editslides" || win.mode === "wysiwyg" || win.mode === "shared" || win.mode === "sharedcatchup" || win.mode === "sharedmd" || win.mode === "editmd" || win.mode === "editai" || win.mode === "editaiapply" || win.mode === "editmdai" || win.mode === "aiunavail" || win.mode === "chat" || win.mode === "chatmd" || win.mode === "chatapply" || win.mode === "chatstateless" || win.mode === "chatprose" || win.mode === "chatbadjson" || win.mode === "chatreset" || win.mode === "chatstream" || win.mode === "chatdelta" || win.mode === "chatprovider" || win.mode === "chatapi" || win.mode === "chatlinks") {
+            else if (win.mode === "edit" || win.mode === "editslides" || win.mode === "wysiwyg" || win.mode === "shared" || win.mode === "sharedcatchup" || win.mode === "sharedmd" || win.mode === "editmd" || win.mode === "editai" || win.mode === "editaiapply" || win.mode === "editmdai" || win.mode === "aiunavail" || win.mode === "chat" || win.mode === "chatmd" || win.mode === "chatapply" || win.mode === "chatstateless" || win.mode === "chatprose" || win.mode === "chatbadjson" || win.mode === "chatreset" || win.mode === "chatstream" || win.mode === "chatdelta" || win.mode === "chatprovider" || win.mode === "chatapi" || win.mode === "chatlinks" || win.mode === "chatnames") {
                 it.section = "drafts"; it.openDraft("abc123")
                 if (win.mode === "sharedmd" || win.mode === "editmd" || win.mode === "editmdai" || win.mode === "chatmd") Qt.callLater(function () { it.setVisualEdit(false) })
                 if (win.mode === "editai" || win.mode === "editaiapply" || win.mode === "editmdai" || win.mode === "aiunavail") aiTimer.start()
-                if (win.mode === "chat" || win.mode === "chatmd" || win.mode === "chatapply" || win.mode === "chatstateless" || win.mode === "chatprose" || win.mode === "chatbadjson" || win.mode === "chatreset" || win.mode === "chatstream" || win.mode === "chatdelta" || win.mode === "chatprovider" || win.mode === "chatapi" || win.mode === "chatlinks") chatTimer.start()
+                if (win.mode === "chat" || win.mode === "chatmd" || win.mode === "chatapply" || win.mode === "chatstateless" || win.mode === "chatprose" || win.mode === "chatbadjson" || win.mode === "chatreset" || win.mode === "chatstream" || win.mode === "chatdelta" || win.mode === "chatprovider" || win.mode === "chatapi" || win.mode === "chatlinks" || win.mode === "chatnames") chatTimer.start()
             }
             else it.open("https://docs.fileverse.io/0x81fb962e2088De6925AffA4E068dd3FAF3EFE163/57#key=abc")
         })
