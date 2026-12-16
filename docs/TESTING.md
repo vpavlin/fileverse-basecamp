@@ -1,5 +1,21 @@
 # What was tested, and how to repeat it
 
+## view 0.25.4: edit blocks in other shapes (2026-12-16)
+
+vpavlin (screenshot, Claude Sonnet 5.5 through Routstr): the AI's answer showed
+`<<<<<<< FIND … ======= …` as code and no edit cards. The parser only took blocks in a
+```` ```edit ```` fence exactly as the prompt asks. Now `chatParse` also takes them in a fence with
+another label or none, with no fence, with CRLF and extra spaces; and a JSON answer whose
+`reply` text carries such blocks (instead of the `edits` list) gets them as cards too.
+
+- node, on the parser itself: the exact form, a plain fence, ```text, no fence, two blocks in
+  one fence, CRLF, an empty replacement, blocks inside a JSON reply: each gives its cards and
+  leaves the prose without the blocks.
+- Harness: chat, chatmd, chatapply, chatprose (cards, Apply all), chatbadjson, chatdelta,
+  chatnames unchanged.
+- The exact text of vpavlin's answer wasn't available (the chat stays on his device), so
+  which of these shapes it was is a guess.
+
 ## view 0.25.3: who answered, by name (2026-12-16)
 
 vpavlin saw "routstr_core/claude-haiku-5.5 · routstr_core · standard" under an AI chat answer.

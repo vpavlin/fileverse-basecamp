@@ -1893,10 +1893,15 @@ Item {
         return [{ role: "system", content: root.chatSystem }].concat(turns)
     }
     // The AI's reply: its words and its edit blocks.
+    // Edit blocks as the prompt asks for them, and as models also write them: in a ```edit
+    // fence, in a fence with another label or none, or with no fence; CRLF line ends; extra
+    // spaces after the markers.
     function chatParse(t) {
-        var edits = [], re = /```edit[^\n]*\n<<<<<<< FIND\n([\s\S]*?)\n=======\n([\s\S]*?)\n?>>>>>>> REPLACE[ \t]*\n?```/g, m
+        t = String(t || "").replace(/\r\n/g, "\n")
+        var edits = [], m
+        var re = /(?:```[^\n]*\n)?[ \t]*<{7}[ \t]*FIND[ \t]*\n([\s\S]*?)\n[ \t]*={7}[ \t]*\n([\s\S]*?)\n?[ \t]*>{7}[ \t]*REPLACE[^\n]*(?:\n[ \t]*```[ \t]*(?=\n|$))?/g
         while ((m = re.exec(t)) !== null) edits.push({ find: m[1], replace: m[2], state: "new" })
-        var prose = t.replace(re, "").replace(/\n{3,}/g, "\n\n").trim()
+        var prose = t.replace(re, "").replace(/```[^\n]*\n\s*```/g, "").replace(/\n{3,}/g, "\n\n").trim()
         return { text: prose, edits: edits }
     }
     // Without AI Gateway sessions (an older AI Gateway): every message is an ai.chat request
@@ -1914,6 +1919,9 @@ Item {
         if (!o || typeof o !== "object" || typeof o.reply !== "string" || !Array.isArray(o.edits)) return null
         var edits = o.edits.filter(function (e) { return e && typeof e.find === "string" && typeof e.replace === "string" })
                            .map(function (e) { return { find: e.find, replace: e.replace, why: typeof e.why === "string" ? e.why : "", state: "new" } })
+        // some models put edit blocks in the reply text instead of the edits list
+        var inReply = root.chatParse(o.reply)
+        if (inReply.edits.length) { o.reply = inReply.text; edits = edits.concat(inReply.edits) }
         // what the model sees of its own turn later (AI Gateway keeps the JSON; this is for the
         // local history and the prose fallback): its words and the edits as blocks
         var raw = o.reply + edits.map(function (e) { return "\n\n```edit\n<<<<<<< FIND\n" + e.find + "\n=======\n" + e.replace + "\n>>>>>>> REPLACE\n```" }).join("")
