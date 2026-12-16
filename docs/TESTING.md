@@ -1,5 +1,22 @@
 # What was tested, and how to repeat it
 
+## Basecamp 0.4.2: AI features unchanged (2026-12-16)
+
+atlas/whisperbox expected 0.4.2's inter-module access policy to deny fileverse_core's direct
+calls to ai_gateway_core (no declared dependency). Checked: 0.4.2 installs no policy unless
+started with `--access-policy` or `LOGOS_ACCESS_POLICY` (source at tag 0.4.2, app/main.cpp;
+the release AppImage logs "enforcement is ON" only with the variable set).
+
+Run on the release x86_64 AppImage (sha256 22e55a40…), core 0.21.1, view 0.25.2,
+ai_gateway_core 0.2.13 / view 0.4.8, a fake OpenAI-compatible connector:
+- AI chat: one ai.session dialog plus AI Gateway's "Allow this chat" on the first message;
+  messages 2 and 3 with no dialog.
+- Write with AI (Clearer): ai.ask dialog, Run in AI Gateway, the result card.
+- The only denials: 'ai_gateway_core' -> 'package_manager' (twice), on AI Gateway's side.
+
+Fileverse stays intent-only (vpavlin). If enforcement becomes the default, fileverse_core would
+also need delivery_module declared (public cache).
+
 ## view 0.25.2: review document tabs and automatic updates (2026-12-04)
 
 vpavlin's first real review on lan03: the review was in the document, but "Revisions" was
