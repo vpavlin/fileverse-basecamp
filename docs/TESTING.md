@@ -33,8 +33,12 @@ address in presence, `set_chat_address` / `current.chatAddresses`).
     ("1 in this chat · 1 joining").
   - Messages could not leave: loam_core creates the shared Delivery node at startup, before
     chat_module asks. chat_module then joins it ("delivery_module already has a node this module did
-    not create from preset logos.dev; joining it with the settings it was created with"). That
-    network has no peers in this sandbox, so `send failed: node has no connected peer`.
+    not create from preset logos.dev; joining it with the settings it was created with"). On
+    logos.test, the node got no peers, so `send failed: node has no connected peer`. The likely
+    cause (jimmy-crib): each logos.test fleet node keeps at most 5 connections per IP and drops
+    the oldest. This host shares the home IP with crib, the phones and other Delivery nodes.
+    Václav wants logos.test (not logos.dev); jimmy-crib runs the multi-Basecamp tests on crib with
+    the home node count kept down.
   - Two people on real machines are the next test.
 - **Fixed on the way:**
   - With only an old `history_only` group, nobody started a new one.
