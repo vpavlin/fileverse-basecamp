@@ -1368,10 +1368,13 @@ Item {
         return out
     }
     property string teamAdvertised: ""
+    property double teamAdvertisedAt: 0
     function teamAdvertise() {
         if (!root.noteId || !root.teamMod.address) return
         var info = JSON.stringify({ addr: root.teamMod.address, convo: root.teamConvo, live: root.teamConvo !== "" })
-        if (info === root.teamAdvertised) return
+        // again every minute even when unchanged: an editor who restarted may not have it otherwise
+        if (info === root.teamAdvertised && Date.now() - root.teamAdvertisedAt < 60000) return
+        root.teamAdvertisedAt = Date.now()
         root.refl("set_chat_address", [root.noteId, info], function (raw) {
             var r = root.j(raw)
             if (r && r.ok !== false) root.teamAdvertised = info
@@ -1484,9 +1487,12 @@ Item {
         })
     }
     // Online editors who have a chat address, from presence: [{ addr, convo, live }]
+    property string teamLogged: ""
     function teamOnlinePeers() {
         var cp = (root.collab && root.collab.chatPeers) || {}, online = {}
         root.collabOnline.forEach(function (p) { online[p.id] = true })
+        var snap = JSON.stringify({ convo: root.teamConvo, online: Object.keys(online), chat: cp })
+        if (snap !== root.teamLogged) { root.teamLogged = snap; console.log("fileverse team chat: me=" + String(root.teamMod.address).substring(0, 8) + " " + snap) }
         return Object.keys(cp).filter(function (k) { return online[k] && cp[k].addr !== root.teamMod.address }).map(function (k) { return cp[k] })
     }
     function teamMaybeCreate() {
@@ -1496,6 +1502,11 @@ Item {
         if (inIt.length) { root.teamNote = "You're joining: waiting for " + root.teamName(inIt[0]) + " to add you (about 2 minutes)…"; return }
         // presence needs a few seconds to arrive; then the lowest address among us creates it
         if (Date.now() - root.teamSince < 15000) { root.teamNote = "Looking for this document's chat…"; return }
+        // an editor here whose chat address hasn't arrived may be in the chat already: give them
+        // two minutes before starting another (live test: a restarted side started its own group)
+        var cp = (root.collab && root.collab.chatPeers) || {}
+        var unknown = root.collabOnline.filter(function (p) { return !cp[p.id] })
+        if (unknown.length && Date.now() - root.teamSince < 120000) { root.teamNote = "Looking for this document's chat…"; return }
         var lowest = peers.map(function (p) { return p.addr }).concat([root.teamMod.address]).sort()[0]
         if (lowest !== root.teamMod.address) { root.teamNote = "Waiting for " + root.teamName(lowest) + " to start the chat…"; return }
         root.teamStartGroup("")

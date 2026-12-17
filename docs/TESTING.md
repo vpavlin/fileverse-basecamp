@@ -1,5 +1,19 @@
 # What was tested, and how to repeat it
 
+## view 0.27.5: restart heal, round 2 (2026-12-17)
+
+- jimmy's restart test on 0.27.3 (Atlas) with Václav on 0.27.2 failed:
+  - 16:41:13 Atlas restarted and showed "You're joining: waiting for vpavlin".
+  - 16:42:47 Atlas created its own group b10c6f2b… The "no members to add" line comes from libchat's group creation itself.
+  - 8 minutes later Atlas still said "1 in this chat"; the draft showed "2 here".
+- Atlas only creates a group when it sees no online editor with a live chat. So within ~90 s, Václav's chat address had gone from Atlas's presence view, although his cursor still counted him as online.
+- Fixes:
+  1. Re-advertise the chat address every 60 s, not only when it changes.
+  2. While an online editor's chat address hasn't arrived, wait up to 2 minutes before starting a group.
+  3. Log what presence says ("fileverse team chat: me=… {convo, online, chat}") whenever it changes, so the next run's Basecamp log shows it.
+- Proposal (b) on 0.27.3: the applied proposal (a "Results" section) reached Atlas through Reflection. AI → Apply → sync is proven.
+- delivery_state kept flapping online/offline about every 100 ms even after receive stopped. It doesn't show receive dying.
+
 ## view 0.27.4: AI proposals as team chat cards (2026-12-17)
 
 - From the live test (Václav): a proposal opened in the sender's private AI chat, so the team couldn't see it before it was applied. Now **Post to team chat** on an AI reply with edits posts it as a proposal card anyone in the chat can apply. Applying tells the chat. See docs/TEAM-CHAT.md.
