@@ -1858,7 +1858,8 @@ impl FileverseCoreModule for FileverseCoreModuleImpl {
 
     fn chat_call(&self, method: String, args_json: String) -> String {
         const ALLOWED: &[&str] = &["init", "status", "get_address", "get_display_name", "create_group_conversation",
-            "add_group_members", "list_conversations", "get_messages", "list_group_members", "send_message"];
+            "add_group_members", "list_conversations", "get_messages", "list_group_members", "send_message", "set_display_name",
+            "get_debug_data"];
         if !ALLOWED.contains(&method.as_str()) {
             return err(format!("not a chat_module call Fileverse makes: {method}"));
         }

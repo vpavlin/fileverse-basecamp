@@ -202,6 +202,7 @@ Window {
             if (mode === "teamnone") return { ok: false, error: "chat_module is not installed" }
             if (cm === "init") return { ok: true, value: true }
             if (cm === "get_address") return { ok: true, value: win.teamMe }
+            if (cm === "set_display_name") { console.log("SET_NAME", JSON.stringify(ca)); return { ok: true, value: true } }
             if (cm === "status") return { ok: true, value: { delivery_state: "online" } }
             if (cm === "get_display_name") return { ok: true, value: ca[0] === win.teamPeer ? "Bob" : "" }
             if (cm === "list_conversations") return { ok: true, value: mode === "teamnew" ? [] : [ { convo_id: mode === "teamjoin" ? "mine99" : "c0ffee", kind: "group", name: "Logos plan", description: view.item.teamTag, history_only: false, last_activity_ms: 1, message_count: 3 } ] }

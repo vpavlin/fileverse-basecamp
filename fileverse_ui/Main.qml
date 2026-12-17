@@ -1352,6 +1352,7 @@ Item {
     property string teamCanonAddr: ""
     property var teamHeal: ({})              // addr -> re-adds sent while they were already a member
     property double teamRotatedAt: 0
+    property string teamNameSent: ""         // the name last given to Logos Chat (Settings: your name in review documents)
     readonly property string teamTag: root.noteId ? "fileverse:" + Qt.md5("fileverse-chat/v1|" + root.noteId).substring(0, 16) : ""
     readonly property bool teamActive: root.teamOn && root.isShared && root.viaReflection && root.mode === "edit"
     function chatm(method, args, cb) { root.core("chat_call", [method, JSON.stringify(args || [])], function (raw) { if (cb) cb(root.j(raw) || { ok: false, error: "no answer from the core" }) }) }
@@ -1388,7 +1389,7 @@ Item {
         if (!addr) return ""
         if (addr === root.teamMod.address) return "you"
         var n = root.teamNames[addr]
-        return (n ? n : addr.substring(0, 8)) 
+        return n ? n : "Editor " + addr.substring(0, 4)
     }
     function teamLearnNames(addrs) {
         addrs.forEach(function (a) {
@@ -1433,6 +1434,11 @@ Item {
                 var m = Object.assign({}, root.teamMod); m.state = String(st.value.delivery_state || "")
                 if (m.state === "online" || !root.teamOnlineAt) root.teamOnlineAt = Date.now()
                 root.teamMod = m
+            }
+            var myName = (root.snap && root.snap.prefs && root.snap.prefs.fvdocName) || ""
+            if (myName && myName !== root.teamNameSent) {
+                root.teamNameSent = myName
+                root.chatm("set_display_name", [myName], function (r) { if (!r.ok) root.teamNameSent = "" })
             }
             root.chatm("list_conversations", [], function (lc) {
                 var convos = lc.ok && Array.isArray(lc.value) ? lc.value : []
@@ -1520,11 +1526,13 @@ Item {
             root.teamNote = "You're joining: waiting for " + root.teamName(root.teamCanonAddr) + " to add you (about 2 minutes)…"
             return
         }
+        // we are in the group everyone converges on: notes about joining it are done
+        if (/^Joining|^Looking|^Waiting|^You.re joining/.test(root.teamNote)) root.teamNote = ""
         var missing = peers.filter(function (p) { return !members[p.addr] || (!members[p.addr].pending && !(p.live && p.convo === root.teamConvo)) })
         var heal = Object.assign({}, root.teamHeal), healed = false
         Object.keys(heal).forEach(function (a) { if (!missing.some(function (p) { return p.addr === a })) { delete heal[a]; healed = true } })
         if (healed) root.teamHeal = heal
-        if (!missing.length) { if (/^Adding/.test(root.teamNote) || /^Joining|^Looking|^Waiting/.test(root.teamNote)) root.teamNote = ""; return }
+        if (!missing.length) { if (/^Adding/.test(root.teamNote)) root.teamNote = ""; return }
         // one adder: the lowest address among online members who have this group live
         var adders = peers.filter(function (p) { return p.live && p.convo === root.teamConvo }).map(function (p) { return p.addr }).concat([root.teamMod.address]).sort()
         if (adders[0] !== root.teamMod.address) return
@@ -4217,6 +4225,14 @@ Item {
                             text: (root.teamConvo ? root.teamMembers.filter(function (m) { return !m.pending }).length + " in this chat" : root.teamHistory ? "This chat is from before a restart: readable until an editor adds you back" : "No chat yet")
                                   + (root.teamMembers.some(function (m) { return m.pending }) ? " · joining: " + root.teamMembers.filter(function (m) { return m.pending }).map(function (m) { return root.teamName(m.address) }).join(", ") : "")
                                   + (root.teamMod.state && root.teamMod.state !== "online" && Date.now() - root.teamOnlineAt > 60000 ? " · Logos Delivery: " + root.teamMod.state : "")
+                        }
+                        Hint {
+                            visible: root.teamOn && root.teamMod.inited && root.teamConvo !== ""
+                            text: "Encrypted for the people in the chat: you read what was sent while you were in it, not what came before."
+                        }
+                        Hint {
+                            visible: root.teamOn && root.teamMod.inited && !(root.snap && root.snap.prefs && root.snap.prefs.fvdocName)
+                            text: "The others see you as \"Editor " + String(root.teamMod.address || "").substring(0, 4) + "\". Set your name in Settings, under Review documents."
                         }
                         ListView {
                             id: teamList

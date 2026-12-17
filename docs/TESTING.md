@@ -1,5 +1,24 @@
 # What was tested, and how to repeat it
 
+## core 0.22.3 + view 0.27.3: names, the history note, stale "joining" (2026-12-17)
+
+Live test, round 2 (jimmy):
+- 0.27.1: Atlas → Václav worked; Václav → Atlas was all rejected (144× "member failed auth
+  signer=e4b0a649… status=Revoked"). Václav's own installation key is the revoked one, so anything
+  he signs, including a re-add's commit and Welcome, is dropped by Atlas. That is why the restart heal
+  (Václav re-adding Atlas) never arrived. The trigger exists: a restarted side advertises
+  `live:false`.
+- 0.27.2 on both sides: a new group formed and chat worked both ways. Václav's panel kept
+  "You're joining: waiting for 771e74fb…" though he was in the group. The clear-check didn't know the
+  new wording, and wasn't reached while someone else was missing.
+- Fixes:
+  - Joining notes clear once you're in the group everyone converges on.
+  - Your name in review documents (Settings) is given to Logos Chat (`set_display_name`; core
+    0.22.3 allows it and `get_debug_data`).
+  - An editor without a name shows as "Editor 771e", with a hint to set yours.
+  - A line says you can't read what was sent before you joined (MLS).
+- Checked: harness modes team, teamjoin and teamstuck; Basecamp 0.4.2 loads both packages and the panel shows the hints.
+
 ## view 0.27.2: team chat across a changed installation (2026-12-17)
 
 From jimmy's live test (Václav's Basecamp + a fresh Basecamp 0.4.2 on Atlas, logos.test, core 0.22.2):
