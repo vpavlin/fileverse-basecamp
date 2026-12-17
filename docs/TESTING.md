@@ -1,5 +1,11 @@
 # What was tested, and how to repeat it
 
+## core 0.22.2: eth_rpc_module 0.2.x (2026-12-17)
+
+- From jimmy's live test: on a fresh Basecamp 0.4.2, Logos Official installs eth_rpc_module 0.2.1, and 0.1.0 can no longer be installed ("Logos hasn't signed this release yet"). Core 0.22.0 and 0.22.1 required `~0.1.0`, so Fileverse would not open ("Incompatible Dependencies").
+- The dependency is now `>=0.1.0`. eth_rpc_module 0.2.1's LIDL still has `raw_rpc`, `raw_rpc_url` and `ensure_chain_config` with the same arguments and return types, the only calls we make. Its optional verified_proxy_module isn't needed.
+- Checked in Basecamp 0.4.2 with the official eth_rpc_module 0.2.1 (sha256 727b9b8b…4f8b): Fileverse opens. A docs.fileverse.io link with a wrong key read the file record from Gnosis and failed only at decryption ("The link key does not open this file").
+
 ## core 0.22.1 + view 0.27.1: re-review fixes (2026-12-17)
 
 - **core 0.22.1**: depends on reflection_core `>=0.7.0` (the version that carries the chat address in presence). No code change.
