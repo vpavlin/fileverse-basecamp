@@ -44,6 +44,17 @@ Team chat is optional, like AI Gateway:
 - **Restarts.** A restarted editor reads the old group as history. The adder re-adds them, which
   is the heal. If everyone restarted, nobody has the group live, so the lowest address creates a new one.
   Until then the panel shows the old group read-only; afterwards it stays in the Chat app as history.
+- **Two groups.** If an editor with a lower address advertises a different live group for the
+  document, you wait to be added to theirs ("You're joining: waiting for <name> to add you"). You
+  don't add anyone to your own group meanwhile. Without this rule, both sides added the other to
+  their own group and never met (live test, 2026-12-17, view 0.27.1).
+- **A changed installation.** When an editor's Logos Chat is reset or reinstalled, it gets a new
+  installation key and the registry marks the old one Revoked. The group still holds that editor's
+  account under the old key. libchat ignores adding them again ("no members to add"), and the
+  others log "member failed auth … status=Revoked". After two re-adds that didn't bring them
+  back (about 5 minutes), the adder starts a new group, at most once every 10 minutes. The others
+  converge on it and get added; earlier messages stay in the old group in the Chat app. Fileverse
+  can't remove a member (chat_module has no remove call), so a new group is the only way back.
 
 ## What leaves the device
 

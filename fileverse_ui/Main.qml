@@ -1348,6 +1348,10 @@ Item {
     property bool teamCreating: false
     property string teamLinked: ""           // the convo last stored on the draft (chat_link)
     property string teamMade: ""             // a group made here that list_conversations may not show yet
+    property string teamCanon: ""            // the group the lowest online address advertises, when it is lower than ours
+    property string teamCanonAddr: ""
+    property var teamHeal: ({})              // addr -> re-adds sent while they were already a member
+    property double teamRotatedAt: 0
     readonly property string teamTag: root.noteId ? "fileverse:" + Qt.md5("fileverse-chat/v1|" + root.noteId).substring(0, 16) : ""
     readonly property bool teamActive: root.teamOn && root.isShared && root.viaReflection && root.mode === "edit"
     function chatm(method, args, cb) { root.core("chat_call", [method, JSON.stringify(args || [])], function (raw) { if (cb) cb(root.j(raw) || { ok: false, error: "no answer from the core" }) }) }
@@ -1399,7 +1403,7 @@ Item {
     onTeamActiveChanged: if (!root.teamActive) root.teamReset()
     function teamReset() {
         root.teamConvo = ""; root.teamHistory = ""; root.teamMsgs = []; root.teamMembers = []; root.teamNote = ""
-        root.teamAdvertised = ""; root.teamLinked = ""; root.teamMade = ""; root.teamSince = 0; root.teamDraftId = ""; root.teamUnread = 0; root.teamSeen = 0
+        root.teamAdvertised = ""; root.teamLinked = ""; root.teamMade = ""; root.teamCanon = ""; root.teamCanonAddr = ""; root.teamHeal = {}; root.teamSince = 0; root.teamDraftId = ""; root.teamUnread = 0; root.teamSeen = 0
     }
     // One step of keeping the chat: bring chat_module up, find or make the document's group,
     // add online editors missing from it, read its messages. Every 3 s while a shared draft is
@@ -1439,10 +1443,13 @@ Item {
                 // group of the lowest address that advertises one, once we are in it
                 var canon = "", canonAddr = root.teamMod.address
                 root.teamOnlinePeers().forEach(function (p) { if (p.live && p.convo && p.addr < canonAddr) { canonAddr = p.addr; canon = p.convo } })
+                root.teamCanon = canon; root.teamCanonAddr = canon ? canonAddr : ""
                 live.sort(function (a, b) { return (b.convo_id === canon) - (a.convo_id === canon) || (b.convo_id === linked) - (a.convo_id === linked) || (b.last_activity_ms || 0) - (a.last_activity_ms || 0) })
                 var hist = mine.filter(function (c) { return c.history_only })
                 hist.sort(function (a, b) { return (b.last_activity_ms || 0) - (a.last_activity_ms || 0) })
-                root.teamConvo = live.length ? live[0].convo_id : root.teamMade
+                // a group just made here may not be listed yet: keep it rather than fall back to an older one
+                var madePending = root.teamMade !== "" && root.teamMade === linked && !live.some(function (c) { return c.convo_id === root.teamMade })
+                root.teamConvo = madePending || !live.length ? root.teamMade : live[0].convo_id
                 root.teamHistory = !live.length && hist.length ? hist[0].convo_id : ""
                 if (root.teamConvo && root.teamConvo !== linked) { root.teamLinked = root.teamConvo; root.core("chat_link", [root.draft.id, root.teamConvo], function () {}) }
                 root.teamAdvertise()
@@ -1479,11 +1486,16 @@ Item {
     function teamMaybeCreate() {
         var peers = root.teamOnlinePeers()
         // someone online has the group: they add us
-        if (peers.some(function (p) { return p.live && p.convo })) { root.teamNote = "Joining the chat… (an editor who is in it adds you; that takes about 2 minutes)"; return }
+        var inIt = peers.filter(function (p) { return p.live && p.convo }).map(function (p) { return p.addr }).sort()
+        if (inIt.length) { root.teamNote = "You're joining: waiting for " + root.teamName(inIt[0]) + " to add you (about 2 minutes)…"; return }
         // presence needs a few seconds to arrive; then the lowest address among us creates it
         if (Date.now() - root.teamSince < 15000) { root.teamNote = "Looking for this document's chat…"; return }
         var lowest = peers.map(function (p) { return p.addr }).concat([root.teamMod.address]).sort()[0]
-        if (lowest !== root.teamMod.address) { root.teamNote = "Waiting for another editor to start the chat…"; return }
+        if (lowest !== root.teamMod.address) { root.teamNote = "Waiting for " + root.teamName(lowest) + " to start the chat…"; return }
+        root.teamStartGroup("")
+    }
+    // Make this document's group here; the others converge on it (lowest address) and get added.
+    function teamStartGroup(why) {
         if (root.teamCreating) return
         root.teamCreating = true
         var title = (root.draft && root.draft.title) || "Fileverse document"
@@ -1492,7 +1504,8 @@ Item {
             if (!r.ok) { root.teamNote = "Could not start the chat: " + r.error; return }
             root.teamConvo = String(r.value || ""); root.teamMade = root.teamConvo; root.teamLinked = root.teamConvo
             root.core("chat_link", [root.draft.id, root.teamConvo], function () {})
-            root.teamNote = root.teamHistory ? "Started a new chat for this document; the earlier one stays readable." : ""
+            root.teamNote = why ? why : root.teamHistory ? "Started a new chat for this document; the earlier one stays readable." : ""
+            root.teamHeal = {}; root.teamLastAdd = 0
             root.teamAdvertise()
         })
     }
@@ -1501,17 +1514,39 @@ Item {
         root.teamMembers.forEach(function (m) { members[m.address] = m })
         var peers = root.teamOnlinePeers()
         // missing: not in the roster, or in it but their installation lost the group (restart)
+        // a lower address runs another group for this document: we get added to that one, and
+        // must not pull the others into ours (that made two groups in the live test)
+        if (root.teamCanon && root.teamCanon !== root.teamConvo) {
+            root.teamNote = "You're joining: waiting for " + root.teamName(root.teamCanonAddr) + " to add you (about 2 minutes)…"
+            return
+        }
         var missing = peers.filter(function (p) { return !members[p.addr] || (!members[p.addr].pending && !(p.live && p.convo === root.teamConvo)) })
+        var heal = Object.assign({}, root.teamHeal), healed = false
+        Object.keys(heal).forEach(function (a) { if (!missing.some(function (p) { return p.addr === a })) { delete heal[a]; healed = true } })
+        if (healed) root.teamHeal = heal
         if (!missing.length) { if (/^Adding/.test(root.teamNote) || /^Joining|^Looking|^Waiting/.test(root.teamNote)) root.teamNote = ""; return }
         // one adder: the lowest address among online members who have this group live
         var adders = peers.filter(function (p) { return p.live && p.convo === root.teamConvo }).map(function (p) { return p.addr }).concat([root.teamMod.address]).sort()
         if (adders[0] !== root.teamMod.address) return
         if (Date.now() - root.teamLastAdd < 150000) return      // an add takes ~2 min to apply; a second fails until then
+        // A member whose chat installation changed (Logos Chat reinstalled or reset) stays in the
+        // group under the old, now revoked key, and Logos Chat ignores adding them again. After two
+        // re-adds that did not bring them back, start a new group (at most every 10 minutes).
+        var stuck = missing.filter(function (p) { return members[p.addr] && (root.teamHeal[p.addr] || 0) >= 2 })
+        if (stuck.length && Date.now() - root.teamRotatedAt > 600000) {
+            root.teamRotatedAt = Date.now()
+            root.teamStartGroup("Started a new chat: " + stuck.map(function (p) { return root.teamName(p.addr) }).join(", ")
+                                + " couldn't rejoin the old one (their Logos Chat was reset). Earlier messages stay in Logos Chat.")
+            return
+        }
         root.teamLastAdd = Date.now()
         var addrs = missing.map(function (p) { return p.addr })
+        var h = Object.assign({}, root.teamHeal)
+        missing.forEach(function (p) { if (members[p.addr] && !members[p.addr].pending) h[p.addr] = (h[p.addr] || 0) + 1 })
+        root.teamHeal = h
         root.chatm("add_group_members", [root.teamConvo, addrs], function (r) {
             if (!r.ok) { root.teamLastAdd = Date.now() - 120000; root.teamNote = "Could not add " + addrs.length + " editor(s) yet: " + r.error; return }
-            root.teamNote = "Adding " + addrs.map(root.teamName).join(", ") + " to the chat (about 2 minutes)…"
+            root.teamNote = "Adding " + addrs.map(root.teamName).join(", ") + ": they can read the chat in about 2 minutes…"
         })
     }
     Timer { interval: 3000; running: root.teamActive; repeat: true; triggeredOnStart: true; onTriggered: root.teamTick() }
@@ -4180,7 +4215,7 @@ Item {
                         Hint {
                             visible: root.teamOn && root.teamMod.inited
                             text: (root.teamConvo ? root.teamMembers.filter(function (m) { return !m.pending }).length + " in this chat" : root.teamHistory ? "This chat is from before a restart: readable until an editor adds you back" : "No chat yet")
-                                  + (root.teamMembers.some(function (m) { return m.pending }) ? " · " + root.teamMembers.filter(function (m) { return m.pending }).length + " joining" : "")
+                                  + (root.teamMembers.some(function (m) { return m.pending }) ? " · joining: " + root.teamMembers.filter(function (m) { return m.pending }).map(function (m) { return root.teamName(m.address) }).join(", ") : "")
                                   + (root.teamMod.state && root.teamMod.state !== "online" && Date.now() - root.teamOnlineAt > 60000 ? " · Logos Delivery: " + root.teamMod.state : "")
                         }
                         ListView {

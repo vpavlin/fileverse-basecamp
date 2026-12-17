@@ -1,5 +1,29 @@
 # What was tested, and how to repeat it
 
+## view 0.27.2: team chat across a changed installation (2026-12-17)
+
+From jimmy's live test (Václav's Basecamp + a fresh Basecamp 0.4.2 on Atlas, logos.test, core 0.22.2):
+- Draft sharing and presence worked: "2 here" on both sides after Václav restarted. Before the
+  restart his ops sends never confirmed and the two sides didn't see each other.
+- Chat didn't reach Václav. Atlas (the lower address) created group 6fd1a28c… and added him
+  (epoch 0→1). After that it logged "member failed auth signer=e4b0a649… status=Revoked" on every
+  3 s poll. Václav's side showed "Adding 771e74fb to the chat…": he was adding Atlas to a group
+  of his own.
+- Causes:
+  1. A side that wasn't in the lowest address's group still acted as adder for its own group, so
+     there were two groups that never converged.
+  2. Václav's restart gave him a new libchat installation and revoked the old key. The re-add heal
+     doesn't work then, because libchat ignores adding an account that is already a member
+     (Atlas: "no members to add to mls::group, ignoring").
+- Fixes:
+  - Don't add anyone while a lower address advertises another group.
+  - After two failed re-adds, start a new group.
+  - Name who you're waiting for ("You're joining: waiting for <name> to add you", "joining: <names>").
+  - A group just made here is kept until list_conversations shows it.
+- Harness: new modes teamjoin (no add, the joining note) and teamstuck (a new group, linked and
+  advertised). team, teamnew and teampropose are unchanged.
+- Not yet verified live: the new-group heal with a real revoked installation.
+
 ## core 0.22.2: eth_rpc_module 0.2.x (2026-12-17)
 
 - From jimmy's live test: on a fresh Basecamp 0.4.2, Logos Official installs eth_rpc_module 0.2.1, and 0.1.0 can no longer be installed ("Logos hasn't signed this release yet"). Core 0.22.0 and 0.22.1 required `~0.1.0`, so Fileverse would not open ("Incompatible Dependencies").

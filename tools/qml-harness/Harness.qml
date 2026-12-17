@@ -24,7 +24,9 @@ Window {
     property var prefs: (String(Qt.application.arguments.slice(Qt.application.arguments.indexOf("--") + 1)[0]).indexOf("pinname") === 0 ? { pinName: "alice" }
                          : /^team(?!off)/.test(String(Qt.application.arguments.slice(Qt.application.arguments.indexOf("--") + 1)[0])) ? { teamChat: true, fvdocName: "Václav" } : ({}))
     // team chat (libchat): my address, a peer's, the group, what was sent
-    readonly property string teamMe: "11".repeat(32)
+    // teamjoin: a lower peer runs another group for this document; teamstuck: the peer is a member
+    // but its installation changed, so re-adds do not bring it back
+    readonly property string teamMe: mode === "teamjoin" ? "44".repeat(32) : "11".repeat(32)
     readonly property string teamPeer: "22".repeat(32)
     property var teamSent: []
     property var teamAdds: []
@@ -182,7 +184,7 @@ Window {
         if (method === "reflection_call") {
             var rm = args[0], ra = JSON.parse(args[1] || "[]")
             var cur = { id: "ab".repeat(32), name: "Logos plan", text: win.draft().markdown, version: 3, online: ["b0b", "a11"],
-                        chatAddresses: mode.indexOf("team") === 0 ? { b0b: JSON.stringify({ addr: win.teamPeer, convo: mode === "teamnew" ? "" : "c0ffee", live: mode !== "teamnew" }),
+                        chatAddresses: mode.indexOf("team") === 0 ? { b0b: JSON.stringify({ addr: win.teamPeer, convo: mode === "teamnew" ? "" : mode === "teamstuck" ? "theirs1" : "c0ffee", live: mode !== "teamnew" }),
                                                              a11: JSON.stringify({ addr: "33".repeat(32), convo: "", live: false }) } : undefined,
                         cursors: [ { author: "b0b", pos: 12, anchor: 12 }, { author: "a11", pos: 60, anchor: 60 } ],
                         delivery: { unpublished: false, catchingUp: false, loroPending: mode === "sharedcatchup", waiting: 0, peersMissingOurs: [] } }
@@ -202,7 +204,7 @@ Window {
             if (cm === "get_address") return { ok: true, value: win.teamMe }
             if (cm === "status") return { ok: true, value: { delivery_state: "online" } }
             if (cm === "get_display_name") return { ok: true, value: ca[0] === win.teamPeer ? "Bob" : "" }
-            if (cm === "list_conversations") return { ok: true, value: mode === "teamnew" ? [] : [ { convo_id: "c0ffee", kind: "group", name: "Logos plan", description: view.item.teamTag, history_only: false, last_activity_ms: 1, message_count: 3 } ] }
+            if (cm === "list_conversations") return { ok: true, value: mode === "teamnew" ? [] : [ { convo_id: mode === "teamjoin" ? "mine99" : "c0ffee", kind: "group", name: "Logos plan", description: view.item.teamTag, history_only: false, last_activity_ms: 1, message_count: 3 } ] }
             if (cm === "get_messages") return { ok: true, value: [
                 { from_self: false, sender: win.teamPeer, content: "Should Storage be described as backups?", timestamp_ms: 1792700000000 },
                 { from_self: true, content: "Yes, and say the IPFS node is optional.", timestamp_ms: 1792700060000 },
@@ -368,11 +370,16 @@ Window {
         onTriggered: { var it = view.item; console.log("AI MSGS", JSON.stringify(it.chatMsgs.map(function (m) { return m.role + ":" + String(m.text).substring(0, 80) + " edits=" + ((m.edits || []).length) }))) }
     }
     Timer {
+        id: teamTimer4; interval: 3500
+        onTriggered: { var it = view.item; console.log("TEAM AFTER convo=" + it.teamConvo + " linked=" + it.teamLinked + " note=[" + it.teamNote + "]") }
+    }
+    Timer {
         id: teamTimer2; interval: win.mode === "teamnew" ? 17000 : 4000
         onTriggered: {
             var it = view.item
             console.log("TEAM mod=" + JSON.stringify(it.teamMod) + " convo=" + it.teamConvo + " msgs=" + it.teamMsgs.length + " members=" + it.teamMembers.length + " note=[" + it.teamNote + "] names=" + JSON.stringify(it.teamNames))
             if (win.mode === "team") { it.teamSend("Sending from the harness"); }
+            if (win.mode === "teamstuck") { var hh = {}; hh[win.teamPeer] = 2; it.teamHeal = hh; it.teamLastAdd = 0; teamTimer4.start() }
             if (win.mode === "teampropose") { it.teamPropose(); var ca = it.confirmAsk; it.confirmAsk = null; ca.run(); teamTimer3.start() }
         }
     }
