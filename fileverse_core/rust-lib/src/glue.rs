@@ -126,6 +126,13 @@ pub trait FileverseCoreModule: Send + Sync + 'static {
     /// state, create_document, join_document, set_text, set_cursor, settings;
     /// `args_json` a JSON array of strings. Returns reflection_core's answer, or an error.
     fn reflection_call(&self, method: String, args_json: String) -> String;
+    /// Call chat_module (Logos Chat, when installed) for a shared draft's group chat: `method`
+    /// one of init, status, get_address, get_display_name, create_group_conversation,
+    /// add_group_members, list_conversations, get_messages, list_group_members, send_message;
+    /// `args_json` a JSON array. Returns chat_module's answer as `{ ok, value }`, or an error.
+    fn chat_call(&self, method: String, args_json: String) -> String;
+    /// Link a shared draft to its group chat (chat_module conversation id; "" unlinks).
+    fn chat_link(&self, draft_id: String, convo_id: String) -> String;
     /// Call the app that opened an AI chat session (the provider the ai.session intent's answer
     /// names, ai-session/1 contract): `method` one of sessionChat, job, jobDelta, cancel,
     /// closeSession, sessions; `args_json` `{ provider, args }` with `args` a JSON array of
@@ -445,6 +452,20 @@ fn delivery_ok(r: Result<Value, logos_rust_sdk::LogosError>) -> Result<Value, St
         return if ok { Ok(v.get("value").cloned().unwrap_or(Value::Null)) } else { Err(v["error"].as_str().map(str::to_string).unwrap_or_else(|| v.to_string())) };
     }
     if v.is_null() { Err("no answer".into()) } else { Ok(v) }
+}
+
+/// A chat_module answer: `{ success, value, error }` for `result` methods, the value itself
+/// for reads. Only JSON objects and arrays arrive as text to parse: a bare string (an address,
+/// a conversation id) stays a string even when it looks like a number.
+fn chat_result(v: Value) -> Result<Value, String> {
+    let v = match v {
+        Value::String(t) if t.trim_start().starts_with('{') || t.trim_start().starts_with('[') => serde_json::from_str(&t).unwrap_or(Value::String(t)),
+        v => v,
+    };
+    if let (Some(ok), true) = (v.get("success").and_then(Value::as_bool), v.is_object()) {
+        return if ok { Ok(v.get("value").cloned().unwrap_or(Value::Null)) } else { Err(v["error"].as_str().map(str::to_string).unwrap_or_else(|| v.to_string())) };
+    }
+    Ok(v)
 }
 
 /// A Delivery `messageReceived` event: (topic, payload bytes). The event data is
@@ -1833,6 +1854,56 @@ impl FileverseCoreModule for FileverseCoreModuleImpl {
             Ok(Err(e)) => err(format!("reflection_core is not installed or not answering ({e:?})")),
             Err(_) => err("reflection_core did not answer in time"),
         }
+    }
+
+    fn chat_call(&self, method: String, args_json: String) -> String {
+        const ALLOWED: &[&str] = &["init", "status", "get_address", "get_display_name", "create_group_conversation",
+            "add_group_members", "list_conversations", "get_messages", "list_group_members", "send_message"];
+        if !ALLOWED.contains(&method.as_str()) {
+            return err(format!("not a chat_module call Fileverse makes: {method}"));
+        }
+        let args: Value = match serde_json::from_str(&args_json) {
+            Ok(v @ Value::Array(_)) => v,
+            _ => return err("arguments must be a JSON array"),
+        };
+        // From a thread of its own, never the module's (a blocking call between modules there
+        // can deadlock). chat_module answers reads at once; init returns before delivery is up.
+        let (tx, rx) = std::sync::mpsc::channel();
+        let m = method.clone();
+        let spawned = std::thread::Builder::new().name("fileverse-chat".into()).spawn(move || {
+            let r = logos_rust_sdk::LogosModuleSDK::new()
+                .plugin("chat_module")
+                .call_json_with_timeout(&m, &args, Duration::from_secs(20));
+            let _ = tx.send(r);
+        });
+        if spawned.is_err() {
+            return err("could not reach chat_module");
+        }
+        match rx.recv_timeout(Duration::from_secs(22)) {
+            // `result` methods answer { success, value, error }; reads answer the value itself
+            Ok(Ok(v)) => match chat_result(v) {
+                Ok(v) => json!({ "ok": true, "value": v }).to_string(),
+                Err(e) => err(e),
+            },
+            Ok(Err(e)) => err(format!("chat_module is not installed or not answering ({e:?})")),
+            Err(_) => err("chat_module did not answer in time"),
+        }
+    }
+
+    fn chat_link(&self, draft_id: String, convo_id: String) -> String {
+        let (p, mut d) = match self.load_draft(&draft_id) {
+            Ok(x) => x,
+            Err(e) => return err(e),
+        };
+        let c = convo_id.trim().to_string();
+        if c.len() > 128 || !c.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_') {
+            return err("not a chat conversation id");
+        }
+        if let Some(o) = d.as_object_mut() {
+            if c.is_empty() { o.remove("chat"); } else { o.insert("chat".into(), json!({ "convo": c, "since": now_ms() })); }
+        }
+        write_private(&p, &d.to_string());
+        json!({ "ok": true }).to_string()
     }
 
     fn ai_call(&self, method: String, args_json: String) -> String {

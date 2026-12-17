@@ -21,7 +21,13 @@ Window {
     property var chatRequests: []
     property var turns: []
     property bool lastStructured: false
-    property var prefs: (String(Qt.application.arguments.slice(Qt.application.arguments.indexOf("--") + 1)[0]).indexOf("pinname") === 0 ? { pinName: "alice" } : ({}))
+    property var prefs: (String(Qt.application.arguments.slice(Qt.application.arguments.indexOf("--") + 1)[0]).indexOf("pinname") === 0 ? { pinName: "alice" }
+                         : /^team(?!off)/.test(String(Qt.application.arguments.slice(Qt.application.arguments.indexOf("--") + 1)[0])) ? { teamChat: true, fvdocName: "Václav" } : ({}))
+    // team chat (libchat): my address, a peer's, the group, what was sent
+    readonly property string teamMe: "11".repeat(32)
+    readonly property string teamPeer: "22".repeat(32)
+    property var teamSent: []
+    property var teamAdds: []
     property int polls: 0
     property var pinned: null
     property int pinPolls: 0
@@ -76,7 +82,7 @@ Window {
     function draft() {
         var md = "# Logos plan\n\nWe go **self-sovereign**: [Logos](https://logos.co).\n\n## Steps\n\n- IPFS node module\n- Logos Storage\n  - copy blocks\n\n1. edit\n2. publish\n\n> no servers\n\n```\nfvbc://ipfs/bafk…\n```\n\n| what | where |\n|---|---|\n| blocks | IPFS + Storage |\n"
         return { id: "abc123", title: "Logos plan", markdown: md, sourceUrl: "", preview: win.previewOf(), published: (mode === "edit" || (mode.indexOf("pin") === 0 && mode !== "pinname")) ? { link: "fvbc://ipfs/bafkreiexample#key=k", at: 1792700000000 } : null, pinned: win.pinned,
-                 reflection: (mode === "shared" || mode === "sharedmd" || mode === "sharedcatchup") ? { id: "ab".repeat(32) } : undefined }
+                 reflection: (mode === "shared" || mode === "sharedmd" || mode === "sharedcatchup" || mode.indexOf("team") === 0) ? { id: "ab".repeat(32) } : undefined }
     }
     function previewOf() {
         var b = [
@@ -176,6 +182,8 @@ Window {
         if (method === "reflection_call") {
             var rm = args[0], ra = JSON.parse(args[1] || "[]")
             var cur = { id: "ab".repeat(32), name: "Logos plan", text: win.draft().markdown, version: 3, online: ["b0b", "a11"],
+                        chat: mode.indexOf("team") === 0 ? { b0b: JSON.stringify({ addr: win.teamPeer, convo: mode === "teamnew" ? "" : "c0ffee", live: mode !== "teamnew" }),
+                                                             a11: { addr: "33".repeat(32), convo: "", live: false } } : undefined,
                         cursors: [ { author: "b0b", pos: 12, anchor: 12 }, { author: "a11", pos: 60, anchor: 60 } ],
                         delivery: { unpublished: false, catchingUp: false, loroPending: mode === "sharedcatchup", waiting: 0, peersMissingOurs: [] } }
             var st = { ok: true, me: "me", transport: { status: "Logos: Connected" }, syncMode: "logos",
@@ -184,8 +192,28 @@ Window {
             if (rm === "state") { if (ra[0]) st.current = cur; return st }
             if (rm === "set_text") { cur.version = 4; cur.editVersion = 4; return { ok: true, current: cur } }
             if (rm === "set_settings") return { ok: true, settings: st.settings }
+            if (rm === "set_chat_address") { console.log("ADVERTISE", ra[1]); return { ok: true } }
             return { ok: true }
         }
+        if (method === "chat_call") {
+            var cm = args[0], ca = JSON.parse(args[1] || "[]")
+            if (mode === "teamnone") return { ok: false, error: "chat_module is not installed" }
+            if (cm === "init") return { ok: true, value: true }
+            if (cm === "get_address") return { ok: true, value: win.teamMe }
+            if (cm === "status") return { ok: true, value: { delivery_state: "online" } }
+            if (cm === "get_display_name") return { ok: true, value: ca[0] === win.teamPeer ? "Bob" : "" }
+            if (cm === "list_conversations") return { ok: true, value: mode === "teamnew" ? [] : [ { convo_id: "c0ffee", kind: "group", name: "Logos plan", description: view.item.teamTag, history_only: false, last_activity_ms: 1, message_count: 3 } ] }
+            if (cm === "get_messages") return { ok: true, value: [
+                { from_self: false, sender: win.teamPeer, content: "Should Storage be described as backups?", timestamp_ms: 1792700000000 },
+                { from_self: true, content: "Yes, and say the IPFS node is optional.", timestamp_ms: 1792700060000 },
+                { from_self: false, sender: win.teamPeer, content: "Agreed. Let's ask the AI for a proposal.", timestamp_ms: 1792700120000 } ].concat(win.teamSent.map(function (t) { return { from_self: true, content: t, timestamp_ms: 1792700200000 } })) }
+            if (cm === "list_group_members") return { ok: true, value: [ { address: win.teamMe, pending: false }, { address: win.teamPeer, pending: false } ] }
+            if (cm === "add_group_members") { console.log("ADD_MEMBERS", JSON.stringify(ca)); return { ok: true, value: true } }
+            if (cm === "create_group_conversation") { console.log("CREATE_GROUP", JSON.stringify(ca)); return { ok: true, value: "newconvo" } }
+            if (cm === "send_message") { console.log("SEND", JSON.stringify(ca)); var ts = win.teamSent.slice(); ts.push(ca[1]); win.teamSent = ts; return { ok: true, value: "m1" } }
+            return { ok: false, error: "unmocked " + cm }
+        }
+        if (method === "chat_link") { console.log("CHAT_LINK", args[1]); return { ok: true } }
         if (method === "diagram") return { ok: true, jobId: args[0].indexOf("BROKEN") >= 0 ? "jdiagbad" : "jdiag" }
         if (method === "fvdoc_open") { console.log("FVDOC_OPEN", args[0]); return { ok: true, jobId: "jfvopen" } }
         if (method === "fvdoc_post") { console.log("FVDOC_POST", args[1]); return { ok: true, jobId: "jfvpost" } }
@@ -254,11 +282,12 @@ Window {
                 fvTabTimer.start()
             }
             else if (win.mode === "pin" || win.mode === "pinrefused" || win.mode === "pinbusy" || win.mode === "pinnamerefused") { it.section = "drafts"; it.openDraft("abc123"); Qt.callLater(function () { Qt.callLater(function () { it.pinDraft() }) }) }
-            else if (win.mode === "edit" || win.mode === "editslides" || win.mode === "wysiwyg" || win.mode === "shared" || win.mode === "sharedcatchup" || win.mode === "sharedmd" || win.mode === "editmd" || win.mode === "editai" || win.mode === "editaiapply" || win.mode === "editmdai" || win.mode === "aiunavail" || win.mode === "chat" || win.mode === "chatmd" || win.mode === "chatapply" || win.mode === "chatstateless" || win.mode === "chatprose" || win.mode === "chatbadjson" || win.mode === "chatreset" || win.mode === "chatstream" || win.mode === "chatdelta" || win.mode === "chatprovider" || win.mode === "chatapi" || win.mode === "chatlinks" || win.mode === "chatnames") {
+            else if (win.mode === "edit" || win.mode === "editslides" || win.mode === "wysiwyg" || win.mode === "shared" || win.mode === "sharedcatchup" || win.mode === "sharedmd" || win.mode === "editmd" || win.mode === "editai" || win.mode === "editaiapply" || win.mode === "editmdai" || win.mode === "aiunavail" || win.mode === "chat" || win.mode === "chatmd" || win.mode === "chatapply" || win.mode === "chatstateless" || win.mode === "chatprose" || win.mode === "chatbadjson" || win.mode === "chatreset" || win.mode === "chatstream" || win.mode === "chatdelta" || win.mode === "chatprovider" || win.mode === "chatapi" || win.mode === "chatlinks" || win.mode === "chatnames" || win.mode.indexOf("team") === 0) {
                 it.section = "drafts"; it.openDraft("abc123")
                 if (win.mode === "sharedmd" || win.mode === "editmd" || win.mode === "editmdai" || win.mode === "chatmd") Qt.callLater(function () { it.setVisualEdit(false) })
                 if (win.mode === "editai" || win.mode === "editaiapply" || win.mode === "editmdai" || win.mode === "aiunavail") aiTimer.start()
                 if (win.mode === "chat" || win.mode === "chatmd" || win.mode === "chatapply" || win.mode === "chatstateless" || win.mode === "chatprose" || win.mode === "chatbadjson" || win.mode === "chatreset" || win.mode === "chatstream" || win.mode === "chatdelta" || win.mode === "chatprovider" || win.mode === "chatapi" || win.mode === "chatlinks" || win.mode === "chatnames") chatTimer.start()
+                if (win.mode.indexOf("team") === 0) teamTimer.start()
             }
             else it.open("https://docs.fileverse.io/0x81fb962e2088De6925AffA4E068dd3FAF3EFE163/57#key=abc")
         })
@@ -328,6 +357,23 @@ Window {
     Timer {
         id: fvAutoTimer2; interval: 2500
         onTriggered: { var it = view.item; console.log("AFTER_MORE toast=[" + it.toast + "] threads=" + it.fvState.threads.length) }
+    }
+    Timer {
+        id: teamTimer; interval: 1500
+        onTriggered: { view.item.teamToggle(); teamTimer2.start() }
+    }
+    Timer {
+        id: teamTimer3; interval: 3000
+        onTriggered: { var it = view.item; console.log("AI MSGS", JSON.stringify(it.chatMsgs.map(function (m) { return m.role + ":" + String(m.text).substring(0, 80) + " edits=" + ((m.edits || []).length) }))) }
+    }
+    Timer {
+        id: teamTimer2; interval: win.mode === "teamnew" ? 17000 : 4000
+        onTriggered: {
+            var it = view.item
+            console.log("TEAM mod=" + JSON.stringify(it.teamMod) + " convo=" + it.teamConvo + " msgs=" + it.teamMsgs.length + " members=" + it.teamMembers.length + " note=[" + it.teamNote + "] names=" + JSON.stringify(it.teamNames))
+            if (win.mode === "team") { it.teamSend("Sending from the harness"); }
+            if (win.mode === "teampropose") { it.teamPropose(); var ca = it.confirmAsk; it.confirmAsk = null; ca.run(); teamTimer3.start() }
+        }
     }
     Timer {
         id: chatTimer; interval: 1500
@@ -401,7 +447,7 @@ Window {
         }
     }
     Timer {
-        interval: String(win.args[0]) === "chatstream-end" || win.mode === "chatdelta" ? 17000 : win.mode === "fvdocauto" ? 7500 : win.mode.indexOf("chat") === 0 ? 6500 : 3500; running: true
+        interval: String(win.args[0]) === "chatstream-end" || win.mode === "chatdelta" ? 17000 : win.mode === "fvdocauto" ? 7500 : win.mode === "teamnew" ? 21000 : win.mode === "teampropose" ? 13000 : win.mode.indexOf("team") === 0 ? 8000 : win.mode.indexOf("chat") === 0 ? 6500 : 3500; running: true
         onTriggered: {
             if (String(win.args[0]) === "chatstream-end" || win.mode === "chatdelta") { var lm = view.item.chatMsgs[view.item.chatMsgs.length - 1]; console.log("FINAL", lm.role, JSON.stringify(lm.text), "edits:", JSON.stringify((lm.edits || []).map(function (e) { return e.why })), "partial:", JSON.stringify(view.item.chatPartial), "busy:", view.item.chatBusy) }
             if (win.mode === "slides" || win.mode === "editslides" || win.mode === "slidecols" || win.mode === "diagram" || win.mode === "diagramonly") {

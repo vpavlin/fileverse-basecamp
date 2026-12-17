@@ -381,7 +381,7 @@ Item {
                          caret: cur ? md.at(cur.pos) : null, anchor: cur ? md.at(cur.anchor) : null })
         })
         return { ok: true, shared: true, engine: "reflection", id: c.id, name: c.name || "", networks: root.networksOf(r), networkStatus: r.networkStatus || null, delivery: c.delivery || null, version: String(c.version), text: md.text,
-                 peers: peers, transport: r.transport, joined: true,
+                 peers: peers, transport: r.transport, joined: true, chatPeers: root.teamPresenceOf(c),
                  me: { id: r.me, name: "you", speed: "live", shareCursor: !!(r.settings && r.settings.shareCursor) } }
     }
     function collabActivate() {
@@ -1317,6 +1317,212 @@ Item {
         })
     }
 
+    // ── team chat: a Logos Chat group (chat_module, optional) for the people editing a shared
+    // draft. Each editor's chat address travels with their Reflection presence; the group is
+    // found by a tag derived from the note id, created by the first editor to open it, and an
+    // online member adds editors who aren't in it (one member, picked by lowest address, since
+    // two adds in one epoch drop one). See docs/TEAM-CHAT.md. ──
+    readonly property bool teamOn: !!(root.snap && root.snap.prefs && root.snap.prefs.teamChat)
+    property bool teamOpen: false
+    property var teamMod: ({ checked: false, available: false, inited: false, state: "", address: "", error: "" })
+    property string teamConvo: ""            // the live group of the open draft
+    property string teamHistory: ""          // an older group of it, readable only (after a restart)
+    property var teamMsgs: []
+    property var teamMembers: []             // [{ address, pending }]
+    property var teamNames: ({})             // address -> display name from the chat registry
+    property string teamNote: ""
+    property bool teamTicking: false
+    property double teamLastAdd: 0
+    property double teamSince: 0             // when this draft's chat started here (presence settles first)
+    property string teamDraftId: ""
+    property int teamUnread: 0
+    property int teamSeen: 0
+    property string teamLinked: ""           // the convo last stored on the draft (chat_link)
+    property string teamMade: ""             // a group made here that list_conversations may not show yet
+    readonly property string teamTag: root.noteId ? "fileverse:" + Qt.md5("fileverse-chat/v1|" + root.noteId).substring(0, 16) : ""
+    readonly property bool teamActive: root.teamOn && root.isShared && root.viaReflection && root.mode === "edit"
+    function chatm(method, args, cb) { root.core("chat_call", [method, JSON.stringify(args || [])], function (raw) { if (cb) cb(root.j(raw) || { ok: false, error: "no answer from the core" }) }) }
+    // What a peer's presence says about chat: { addr, convo, live } per online editor. The
+    // field comes from reflection_core (chat address in presence); see teamAdvertise.
+    function teamPresenceOf(c) {
+        var out = {}, m = (c && (c.chat || c.chatAddresses || c.presenceExtra)) || {}
+        Object.keys(m).forEach(function (author) {
+            var v = m[author], o = null
+            if (typeof v === "string") { try { o = JSON.parse(v) } catch (e) { o = { addr: v } } } else o = v
+            if (o && typeof o.addr === "string" && /^[0-9a-f]{64}$/.test(o.addr)) out[author] = { addr: o.addr, convo: String(o.convo || ""), live: !!o.live }
+        })
+        return out
+    }
+    property string teamAdvertised: ""
+    function teamAdvertise() {
+        if (!root.noteId || !root.teamMod.address) return
+        var info = JSON.stringify({ addr: root.teamMod.address, convo: root.teamConvo, live: root.teamConvo !== "" })
+        if (info === root.teamAdvertised) return
+        root.refl("set_chat_address", [root.noteId, info], function (raw) {
+            var r = root.j(raw)
+            if (r && r.ok !== false) root.teamAdvertised = info
+            else root.teamNote = "Reflection can't carry your chat address yet (update reflection_core): others won't be added automatically."
+        })
+    }
+    function teamEnable() {
+        root.core("set_pref", ["teamChat", "true"], function () { root.refresh() })
+    }
+    function teamToggle() {
+        root.teamOpen = !root.teamOpen
+        if (root.teamOpen) { root.chatOpen = false; root.teamSeen = root.teamMsgs.length; root.teamUnread = 0; if (root.teamOn) root.teamTick() }
+    }
+    function teamName(addr) {
+        if (!addr) return ""
+        if (addr === root.teamMod.address) return "you"
+        var n = root.teamNames[addr]
+        return (n ? n : addr.substring(0, 8)) 
+    }
+    function teamLearnNames(addrs) {
+        addrs.forEach(function (a) {
+            if (!a || a === root.teamMod.address || root.teamNames[a] !== undefined) return
+            var t = root.teamNames; t[a] = ""; root.teamNames = t
+            root.chatm("get_display_name", [a], function (r) {
+                if (r.ok && r.value) { var t2 = Object.assign({}, root.teamNames); t2[a] = String(r.value); root.teamNames = t2 }
+                else { var t3 = Object.assign({}, root.teamNames); delete t3[a]; root.teamNames = t3 }   // asked again later
+            })
+        })
+    }
+    onTeamActiveChanged: if (!root.teamActive) root.teamReset()
+    function teamReset() {
+        root.teamConvo = ""; root.teamHistory = ""; root.teamMsgs = []; root.teamMembers = []; root.teamNote = ""
+        root.teamAdvertised = ""; root.teamLinked = ""; root.teamMade = ""; root.teamSince = 0; root.teamDraftId = ""; root.teamUnread = 0; root.teamSeen = 0
+    }
+    // One step of keeping the chat: bring chat_module up, find or make the document's group,
+    // add online editors missing from it, read its messages. Every 3 s while a shared draft is
+    // open and team chat is on.
+    function teamTick() {
+        if (!root.teamActive || root.teamTicking) return
+        if (root.teamDraftId !== root.draft.id) { root.teamReset(); root.teamDraftId = root.draft.id; root.teamSince = Date.now() }
+        root.teamTicking = true
+        var done = function () { root.teamTicking = false }
+        if (!root.teamMod.inited) {
+            root.chatm("init", [{}], function (r) {
+                if (!r.ok) {
+                    var e = String(r.error || "")
+                    root.teamMod = { checked: true, available: !/not installed|not answering|could not reach/.test(e), inited: false, state: "", address: "", error: e }
+                    return done()
+                }
+                root.chatm("get_address", [], function (a) {
+                    root.teamMod = { checked: true, available: true, inited: !!(a.ok && a.value), state: "", address: a.ok ? String(a.value || "") : "", error: a.ok ? "" : String(a.error || "") }
+                    done()
+                })
+            })
+            return
+        }
+        root.chatm("status", [], function (st) {
+            if (st.ok && st.value) { var m = Object.assign({}, root.teamMod); m.state = String(st.value.delivery_state || ""); root.teamMod = m }
+            root.chatm("list_conversations", [], function (lc) {
+                var convos = lc.ok && Array.isArray(lc.value) ? lc.value : []
+                var mine = convos.filter(function (c) { return c.kind === "group" && c.description === root.teamTag })
+                var linked = root.teamLinked || (root.draft.chat && root.draft.chat.convo ? String(root.draft.chat.convo) : "")
+                var live = mine.filter(function (c) { return !c.history_only })
+                live.sort(function (a, b) { return (b.convo_id === linked) - (a.convo_id === linked) || (b.last_activity_ms || 0) - (a.last_activity_ms || 0) })
+                var hist = mine.filter(function (c) { return c.history_only })
+                hist.sort(function (a, b) { return (b.last_activity_ms || 0) - (a.last_activity_ms || 0) })
+                root.teamConvo = live.length ? live[0].convo_id : root.teamMade
+                root.teamHistory = !live.length && hist.length ? hist[0].convo_id : ""
+                if (root.teamConvo && root.teamConvo !== linked) { root.teamLinked = root.teamConvo; root.core("chat_link", [root.draft.id, root.teamConvo], function () {}) }
+                root.teamAdvertise()
+                var shown = root.teamConvo || root.teamHistory
+                if (!shown) { root.teamMsgs = []; root.teamMembers = []; root.teamMaybeCreate(); return done() }
+                root.chatm("get_messages", [shown], function (gm) {
+                    if (gm.ok && Array.isArray(gm.value)) {
+                        var msgs = gm.value
+                        if (msgs.length !== root.teamMsgs.length) {
+                            if (root.teamOpen) root.teamSeen = msgs.length
+                            else root.teamUnread = Math.max(0, msgs.length - root.teamSeen)
+                        }
+                        root.teamMsgs = msgs
+                        root.teamLearnNames(msgs.map(function (x) { return x.sender || "" }))
+                    }
+                    if (!root.teamConvo) return done()
+                    root.chatm("list_group_members", [root.teamConvo], function (gl) {
+                        root.teamMembers = gl.ok && Array.isArray(gl.value) ? gl.value : []
+                        root.teamLearnNames(root.teamMembers.map(function (x) { return x.address }))
+                        root.teamMaybeAdd()
+                        done()
+                    })
+                })
+            })
+        })
+    }
+    // Online editors who have a chat address, from presence: [{ addr, convo, live }]
+    function teamOnlinePeers() {
+        var cp = (root.collab && root.collab.chatPeers) || {}, online = {}
+        root.collabOnline.forEach(function (p) { online[p.id] = true })
+        return Object.keys(cp).filter(function (k) { return online[k] && cp[k].addr !== root.teamMod.address }).map(function (k) { return cp[k] })
+    }
+    function teamMaybeCreate() {
+        var peers = root.teamOnlinePeers()
+        // someone online has the group: they add us
+        if (peers.some(function (p) { return p.live && p.convo })) { root.teamNote = "Joining the chat… (an editor who is in it adds you; that takes about 2 minutes)"; return }
+        // presence needs a few seconds to arrive; then the lowest address among us creates it
+        if (Date.now() - root.teamSince < 15000) { root.teamNote = "Looking for this document's chat…"; return }
+        var lowest = peers.map(function (p) { return p.addr }).concat([root.teamMod.address]).sort()[0]
+        if (lowest !== root.teamMod.address) { root.teamNote = "Waiting for another editor to start the chat…"; return }
+        var title = (root.draft && root.draft.title) || "Fileverse document"
+        root.chatm("create_group_conversation", [title.substring(0, 64), root.teamTag], function (r) {
+            if (!r.ok) { root.teamNote = "Could not start the chat: " + r.error; return }
+            root.teamConvo = String(r.value || ""); root.teamMade = root.teamConvo; root.teamLinked = root.teamConvo
+            root.core("chat_link", [root.draft.id, root.teamConvo], function () {})
+            root.teamNote = root.teamHistory ? "Started a new chat for this document; the earlier one stays readable." : ""
+            root.teamAdvertise()
+        })
+    }
+    function teamMaybeAdd() {
+        var members = {}
+        root.teamMembers.forEach(function (m) { members[m.address] = m })
+        var peers = root.teamOnlinePeers()
+        // missing: not in the roster, or in it but their installation lost the group (restart)
+        var missing = peers.filter(function (p) { return !members[p.addr] || (!members[p.addr].pending && !(p.live && p.convo === root.teamConvo)) })
+        if (!missing.length) { if (/^Adding/.test(root.teamNote) || /^Joining|^Looking|^Waiting/.test(root.teamNote)) root.teamNote = ""; return }
+        // one adder: the lowest address among online members who have this group live
+        var adders = peers.filter(function (p) { return p.live && p.convo === root.teamConvo }).map(function (p) { return p.addr }).concat([root.teamMod.address]).sort()
+        if (adders[0] !== root.teamMod.address) return
+        if (Date.now() - root.teamLastAdd < 150000) return      // an add takes ~2 min to apply; a second fails until then
+        root.teamLastAdd = Date.now()
+        var addrs = missing.map(function (p) { return p.addr })
+        root.chatm("add_group_members", [root.teamConvo, addrs], function (r) {
+            if (!r.ok) { root.teamLastAdd = Date.now() - 120000; root.teamNote = "Could not add " + addrs.length + " editor(s) yet: " + r.error; return }
+            root.teamNote = "Adding " + addrs.map(root.teamName).join(", ") + " to the chat (about 2 minutes)…"
+        })
+    }
+    Timer { interval: 3000; running: root.teamActive; repeat: true; triggeredOnStart: true; onTriggered: root.teamTick() }
+    function teamSend(text) {
+        text = String(text || "").trim()
+        if (!text || !root.teamConvo) return false
+        root.chatm("send_message", [root.teamConvo, text], function (r) {
+            if (!r.ok) root.teamNote = "Not sent: " + r.error
+            else root.teamTick()
+        })
+        return true
+    }
+    // "Draft a proposal from this chat": the chat and the document go to the AI chat (AI Gateway),
+    // whose edits are the proposal cards. The chat is told first: others' words go to your AI.
+    function teamTranscript() {
+        var lines = root.teamMsgs.slice(-80).map(function (m) { return (m.from_self ? "me" : root.teamName(m.sender)) + ": " + m.content })
+        var t = lines.join("\n")
+        return t.length > 12000 ? "…\n" + t.substring(t.length - 12000) : t
+    }
+    function teamPropose() {
+        if (!root.teamMsgs.length) return
+        root.confirm("Send this chat to your AI?",
+                     "The last messages of everyone in this chat go to the AI you pick in AI Gateway, with the document. The chat is told: “" + root.teamSelfName() + " sent this chat to AI for a proposal.”",
+                     "Send to AI", function () {
+            if (root.teamConvo) root.chatm("send_message", [root.teamConvo, "📎 " + root.teamSelfName() + " sent this chat to AI for a proposal."], function () {})
+            var ask = "Our team discussed this document in a group chat. Draft a proposal from the discussion: propose concrete edits to the document that carry out what the chat agreed on or asked for, and say briefly what you left out and why.\n\nThe chat (oldest first):\n" + root.teamTranscript()
+            root.teamOpen = false
+            if (!root.chatOpen) root.chatToggle()
+            root.chatSend(ask)
+        })
+    }
+    function teamSelfName() { return (root.snap && root.snap.prefs && root.snap.prefs.fvdocName) || "An editor" }
+
     // ── review documents (fvdoc, docs/FVDOC.md, ADR 0004): written and reviewed by agents and people ──
     property string fvLink: ""
     property var fvState: null           // the folded document: markdown, threads, revisions, participants, me
@@ -1843,6 +2049,7 @@ Item {
     onDraftChanged: if (root.chatOpen && root.draft && root.draft.id !== root.chatDraftId) { root.chatCloseSession(); root.chatLoad() }
     function chatToggle() {
         root.chatOpen = !root.chatOpen
+        if (root.chatOpen) root.teamOpen = false
         if (!root.chatOpen) root.chatCloseSession()
         else if (root.draft && root.draft.id !== root.chatDraftId) root.chatLoad()
     }
@@ -3437,6 +3644,16 @@ Item {
                         LogosButton { visible: root.isShared; compact: true; text: "Copy id"; onClicked: root.copy(root.collab.id, "Shared document id") }
                         LogosButton { compact: true; text: "Download Markdown"; onClicked: root.downloadMarkdown(titleField.text, root.withTitle(titleField.text, root.editorMarkdown())) }
                         LogosButton {
+                            visible: root.isShared && root.viaReflection
+                            compact: true
+                            variant: root.teamOpen ? LogosButton.Variant.Primary : LogosButton.Variant.Secondary
+                            text: "👥 Team chat" + (root.teamUnread > 0 ? " (" + root.teamUnread + ")" : "")
+                            onClicked: root.teamToggle()
+                            HoverHandler { id: teamHover }
+                            ToolTip.visible: teamHover.hovered
+                            ToolTip.text: "Chat with the people editing this document (Logos Chat). Everyone who opens it is added automatically."
+                        }
+                        LogosButton {
                             compact: true
                             variant: root.chatOpen ? LogosButton.Variant.Primary : LogosButton.Variant.Secondary
                             text: root.chatBusy ? "💬 AI chat…" : "💬 AI chat"
@@ -3893,6 +4110,126 @@ Item {
                                     sourceComponent: root.blockComponent(b)
                                 }
                             }
+                        }
+                    }
+                }
+
+                // team chat (Logos Chat group of the document's editors)
+                Rectangle {
+                    visible: root.teamOpen && root.isShared
+                    Layout.preferredWidth: 380
+                    Layout.fillHeight: true
+                    radius: Theme.spacing.radiusLarge
+                    color: Theme.palette.backgroundSecondary
+                    border.color: Theme.palette.borderHairline
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 10
+                        spacing: 8
+                        RowLayout {
+                            Layout.fillWidth: true
+                            LogosText { Layout.fillWidth: true; textFormat: Text.PlainText; font.pixelSize: 15; font.weight: Theme.typography.weightBold; text: "👥 Team chat" }
+                            LogosButton { compact: true; text: "✕"; onClicked: root.teamToggle() }
+                        }
+                        // not on yet: what it does, and the switch
+                        ColumnLayout {
+                            visible: !root.teamOn
+                            Layout.fillWidth: true; spacing: 8
+                            Hint { text: "Talk with the people editing this document, beside it. Uses Logos Chat (the chat_module that the Chat app installs): end-to-end encrypted, over Logos Delivery. Everyone who opens this document with team chat on is added to its group." }
+                            Hint { text: "Turning it on creates your Logos Chat account on this computer (if the Chat app hasn't yet) and publishes it to the chat registry. Others see your chat address next to your presence in this document." }
+                            LogosButton { compact: true; variant: LogosButton.Variant.Primary; text: "Turn on team chat"; onClicked: root.teamEnable() }
+                        }
+                        Hint {
+                            visible: root.teamOn && root.teamMod.checked && !root.teamMod.available
+                            color: Theme.palette.warning
+                            text: "Team chat needs Logos Chat. In Basecamp, open Discover Applications and install “Chat” (it brings chat_module and Logos Delivery), then reopen this document."
+                        }
+                        Hint {
+                            visible: root.teamOn && root.teamMod.available && !root.teamMod.inited && root.teamMod.error !== ""
+                            color: Theme.palette.warning
+                            text: "Logos Chat didn't start: " + root.teamMod.error
+                        }
+                        Hint {
+                            visible: root.teamOn && root.teamMod.inited
+                            text: (root.teamConvo ? root.teamMembers.filter(function (m) { return !m.pending }).length + " in this chat" : root.teamHistory ? "This chat is from before a restart: readable until an editor adds you back" : "No chat yet")
+                                  + (root.teamMembers.some(function (m) { return m.pending }) ? " · " + root.teamMembers.filter(function (m) { return m.pending }).length + " joining" : "")
+                                  + (root.teamMod.state && root.teamMod.state !== "online" ? " · Logos Delivery: " + root.teamMod.state : "")
+                        }
+                        ListView {
+                            id: teamList
+                            visible: root.teamOn
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            clip: true
+                            spacing: 6
+                            model: root.teamMsgs
+                            onCountChanged: Qt.callLater(function () { teamList.positionViewAtEnd() })
+                            delegate: Item {
+                                id: teamMsg
+                                required property var modelData
+                                width: teamList.width
+                                implicitHeight: teamBubble.height + teamWho.height + 2
+                                LogosText {
+                                    id: teamWho
+                                    anchors.left: teamMsg.modelData.from_self ? undefined : parent.left
+                                    anchors.right: teamMsg.modelData.from_self ? parent.right : undefined
+                                    textFormat: Text.PlainText; font.pixelSize: 11; color: Theme.palette.textTertiary
+                                    text: (teamMsg.modelData.from_self ? "you" : root.teamName(teamMsg.modelData.sender)) + " · " + root.ago(teamMsg.modelData.timestamp_ms)
+                                }
+                                Rectangle {
+                                    id: teamBubble
+                                    anchors.top: teamWho.bottom; anchors.topMargin: 2
+                                    anchors.left: teamMsg.modelData.from_self ? undefined : parent.left
+                                    anchors.right: teamMsg.modelData.from_self ? parent.right : undefined
+                                    width: Math.min(teamList.width * 0.85, teamText.implicitWidth + 20)
+                                    height: teamText.implicitHeight + 12
+                                    radius: 10
+                                    color: teamMsg.modelData.from_self ? Qt.rgba(Theme.palette.primary.r, Theme.palette.primary.g, Theme.palette.primary.b, 0.22) : Theme.palette.backgroundInset
+                                    TextEdit {
+                                        id: teamText
+                                        x: 10; y: 6
+                                        width: Math.min(teamList.width * 0.85 - 20, implicitWidth)
+                                        readOnly: true; selectByMouse: true; wrapMode: TextEdit.Wrap
+                                        textFormat: TextEdit.PlainText
+                                        font.pixelSize: 13; font.family: Theme.typography.publicSans
+                                        color: Theme.palette.text
+                                        text: teamMsg.modelData.content
+                                    }
+                                }
+                            }
+                        }
+                        Hint { visible: root.teamOn && root.teamNote !== ""; text: root.teamNote }
+                        LogosButton {
+                            visible: root.teamOn && root.teamMsgs.length > 0
+                            compact: true; text: "✨ Draft a proposal from this chat"
+                            onClicked: root.teamPropose()
+                            HoverHandler { id: proposeHover }
+                            ToolTip.visible: proposeHover.hovered
+                            ToolTip.text: "Sends the chat and the document to your AI (AI chat): it proposes edits as cards you apply or dismiss. Everyone's messages go to your AI provider, and the chat is told."
+                        }
+                        RowLayout {
+                            visible: root.teamOn && !(root.teamMod.checked && (!root.teamMod.available || !root.teamMod.inited))
+                            Layout.fillWidth: true
+                            spacing: 6
+                            ScrollView {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: Math.min(Math.max(teamInput.implicitHeight, 36), 120)
+                                TextArea {
+                                    id: teamInput
+                                    enabled: root.teamConvo !== ""
+                                    placeholderText: root.teamConvo ? "Message the editors…" : "Waiting for the chat…"
+                                    wrapMode: TextEdit.Wrap
+                                    font.pixelSize: 13; font.family: Theme.typography.publicSans
+                                    color: Theme.palette.text
+                                    background: Rectangle { radius: 8; color: Theme.palette.backgroundInset; border.color: teamInput.activeFocus ? Theme.palette.primary : Theme.palette.borderHairline }
+                                    Keys.onReturnPressed: function (e) {
+                                        if (e.modifiers & Qt.ShiftModifier) { e.accepted = false; return }
+                                        e.accepted = true
+                                        if (root.teamSend(teamInput.text)) teamInput.text = ""
+                                    }
+                                }
+                            }
+                            LogosButton { compact: true; variant: LogosButton.Variant.Primary; enabled: root.teamConvo !== "" && teamInput.text.trim() !== ""; text: "Send"; onClicked: { if (root.teamSend(teamInput.text)) teamInput.text = "" } }
                         }
                     }
                 }
