@@ -55,6 +55,11 @@ Team chat is optional, like AI Gateway:
   back (about 5 minutes), the adder starts a new group, at most once every 10 minutes. The others
   converge on it and get added; earlier messages stay in the old group in the Chat app. Fileverse
   can't remove a member (chat_module has no remove call), so a new group is the only way back.
+- **Stopgap.** The new-group fallback above, and the re-add heal, are workarounds for libchat
+  keeping MLS state only in memory. logos-chat#398 ("keep MLS state in the store") with #405 and
+  #409 (load listed conversations / GroupV3 at open) lets a restarted member rejoin the same group.
+  Remove the fallback once a chat_module release ships them with LIBCHAT_PERSISTENCE_ENABLED=true
+  (0.4.1 pins libchat 25f062ab with it false).
 
 ## Proposals in the chat
 
