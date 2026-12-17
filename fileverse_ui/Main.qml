@@ -68,7 +68,7 @@ Item {
         root.core(method, args, function (raw) {
             var r = root.j(raw)
             if (r && r.ok) { if (okMsg) root.say(okMsg); if (onOk) onOk(r); root.refresh() }
-            else root.fail(r ? r.error : ("No answer from fileverse_core (" + method + ")."))
+            else root.fail(r ? r.error : "Fileverse's engine did not answer. Reopen Fileverse; if it keeps happening, reinstall Fileverse in Package Manager.")
         })
     }
 
@@ -116,7 +116,7 @@ Item {
         root.error = ""
         root.core(method, args, function (raw) {
             var r = root.j(raw)
-            if (!r) { root.fail("No answer from fileverse_core. Is it installed and loaded?"); return }
+            if (!r) { root.fail("Fileverse's engine is not running. Reopen Fileverse; if it keeps happening, reinstall Fileverse in Package Manager."); return }
             if (!r.ok) { root.fail(r.error); return }
             var js = root.jobs; js[r.jobId] = { label: label, started: Date.now() }; root.jobs = js
             var cbs = root.jobCallbacks; cbs[r.jobId] = { done: onDone, fail: onFail }; root.jobCallbacks = cbs
@@ -368,6 +368,13 @@ Item {
         if (ns.p2panda && ns.p2panda.used) out.push("p2panda: " + (ns.p2panda.error ? ns.p2panda.error : (ns.p2panda.connected ? "connected" : "not connected")) + (ns.p2panda.peers !== undefined ? ", " + ns.p2panda.peers + " peers in the last 5 min" : ""))
         return out.join(" · ")
     }
+    function setNetworks(k) {
+        root.refl("set_settings", [JSON.stringify({ networks: k })], function (raw) {
+            var r = root.j(raw)
+            if (r && r.ok) { if (r.settings) root.reflSettings = r.settings; root.say("Shared documents: " + root.networksLabel(k)); root.refreshCollab() }
+            else root.fail((r && r.error) || "Reflection did not take the setting. Try again.")
+        })
+    }
     function networksLabel(n) { return n === "both" ? "Logos + p2panda" : n === "p2panda" ? "p2panda" : "Logos" }
     function fromReflection(r) {
         var c = r && r.current
@@ -509,7 +516,7 @@ Item {
         var note = root.toNote(md).text
         root.refl("set_text", [root.noteId, root.collabVersion, note], function (raw) {
             var r = root.j(raw)
-            if (!r || !r.ok || !r.current) { cb({ ok: false, error: (r && r.error) || "reflection_core did not answer" }); return }
+            if (!r || !r.ok || !r.current) { cb({ ok: false, error: (r && r.error) || "Reflection did not answer" }); return }
             var c = r.current
             cb({ ok: true, version: String(c.version), text: root.fromNote(c.text).text, merged: c.text !== note,
                  editVersion: String(c.editVersion !== undefined ? c.editVersion : c.version), submitted: md })
@@ -521,7 +528,7 @@ Item {
         if (!root.draft) return
         root.probeReflection(function () {
             if (root.reflectionAvailable) root.shareAsNote()
-            else root.fail("Sharing goes through Reflection's engine (reflection_core), which is not answering. Is it installed?")
+            else root.fail("Sharing needs the Reflection app, which is not answering. Install or update Reflection in Discover Applications, then try again.")
         })
     }
     function shareAsNote() {
@@ -539,12 +546,12 @@ Item {
             }
             root.refl("create_document", [title], function (raw) {
                 var r = root.j(raw)
-                if (!r || !r.ok) { root.fail((r && r.error) || "reflection_core could not create a note"); return }
+                if (!r || !r.ok) { root.fail((r && r.error) || "Reflection could not start sharing this document. Try again in a moment."); return }
                 var note = r.id
                 root.refl("set_text", [note, String(r.current.version), text], function (raw2) {
                     // only a note that took the whole text is linked and announced
                     var w = root.j(raw2)
-                    if (!w || !w.ok) { root.fail("Could not share the text: " + ((w && w.error) || "reflection_core did not answer") + ". Nothing was shared."); return }
+                    if (!w || !w.ok) { root.fail("Could not share the text: " + ((w && w.error) || "Reflection did not answer") + ". Nothing was shared."); return }
                     root.core("reflection_link", [draftId, note], function () {
                         if (!root.draft || root.draft.id !== draftId) return
                         var d = JSON.parse(JSON.stringify(root.draft)); d.reflection = { id: note }; root.draft = d
@@ -577,7 +584,7 @@ Item {
     function joinNote(id) {
         root.refl("join_document", [String(id).trim()], function (raw) {
             var r = root.j(raw)
-            if (!r || !r.ok) { root.fail((r && r.error) || "reflection_core could not join that note"); return }
+            if (!r || !r.ok) { root.fail((r && r.error) || "Reflection could not join that document. Check the id and try again."); return }
             root.openNote({ id: r.id, name: r.current && r.current.name ? r.current.name : "Reflection note" })
         })
     }
@@ -595,7 +602,7 @@ Item {
     function joinShared(sharedId) {
         root.probeReflection(function () {
             if (root.reflectionAvailable) root.joinNote(sharedId)
-            else root.fail("Joining goes through Reflection's engine (reflection_core), which is not answering. Is it installed?")
+            else root.fail("Joining needs the Reflection app, which is not answering. Install or update Reflection in Discover Applications, then try again.")
         })
     }
     // Our cursor, as offsets into the shared Markdown (in the visual editor, found by the
@@ -1363,7 +1370,7 @@ Item {
         root.refl("set_chat_address", [root.noteId, info], function (raw) {
             var r = root.j(raw)
             if (r && r.ok !== false) root.teamAdvertised = info
-            else root.teamNote = "Reflection can't carry your chat address yet (update reflection_core): others won't be added automatically."
+            else root.teamNote = "Update Reflection to add the others to this chat automatically."
         })
     }
     function teamEnable() {
@@ -2641,19 +2648,27 @@ Item {
     }
 
     // ── building blocks ──
+    // LogosTextField's look (Theme.controls.field, so a theme's field styling applies) on a
+    // TextField, for the accepted/textEdited signals and cursor control the forms here use.
     component Field: TextField {
-        color: Theme.palette.text
-        placeholderTextColor: Theme.palette.textPlaceholder
-        font.pixelSize: Theme.typography.primaryText
+        // Basecamp 0.4.2's theme has only some of Theme.controls.field; the rest falls back
+        // to the palette values LogosTextField uses there
+        readonly property var tk: Theme.controls.field
+        color: tk.text !== undefined ? tk.text : Theme.palette.text
+        placeholderTextColor: tk.placeholder !== undefined ? tk.placeholder : Theme.palette.textPlaceholder
+        font.pixelSize: Theme.typography.secondaryText
         font.family: Theme.typography.publicSans
-        leftPadding: 12
-        rightPadding: 12
-        implicitHeight: 40
+        leftPadding: tk.paddingX !== undefined ? tk.paddingX : 12
+        rightPadding: tk.paddingX !== undefined ? tk.paddingX : 12
+        implicitHeight: tk.height !== undefined ? tk.height : 40
         selectByMouse: true
         background: Rectangle {
-            color: Theme.palette.backgroundInset
-            radius: Theme.spacing.radiusLarge
-            border.color: parent.activeFocus ? Theme.palette.primary : Theme.palette.borderSubtle
+            readonly property var tk: Theme.controls.field
+            radius: tk.radius !== undefined ? tk.radius : Theme.spacing.radiusSmall
+            color: tk.background !== undefined ? tk.background : Theme.palette.backgroundSecondary
+            border.width: parent.activeFocus ? 2 : (tk.borderWidth !== undefined ? tk.borderWidth : 1)
+            border.color: parent.activeFocus ? (tk.borderFocus !== undefined ? tk.borderFocus : Theme.palette.primary)
+                                             : (tk.border !== undefined ? tk.border : Theme.palette.borderSubtle)
         }
     }
     component Hint: LogosText {
@@ -2928,7 +2943,7 @@ Item {
                         }
                     }
                     Caption { text: "RECENTLY OPENED" }
-                    ScrollView {
+                    LogosScrollView {
                         Layout.fillWidth: true; Layout.fillHeight: true; clip: true
                         ColumnLayout {
                             width: 248; spacing: 2
@@ -2960,7 +2975,7 @@ Item {
                     Layout.fillWidth: true; Layout.fillHeight: true
                     spacing: 4
                     Caption { text: "PORTALS" }
-                    ScrollView {
+                    LogosScrollView {
                         Layout.fillWidth: true; Layout.fillHeight: true; clip: true
                         ColumnLayout {
                             width: 248; spacing: 2
@@ -2990,11 +3005,11 @@ Item {
                     Layout.fillWidth: true; Layout.fillHeight: true
                     spacing: 4
                     Caption { text: "ON THIS DEVICE" }
-                    ScrollView {
+                    LogosScrollView {
                         Layout.fillWidth: true; Layout.fillHeight: true; clip: true
                         ColumnLayout {
                             width: 248; spacing: 2
-                            LogosButton { Layout.fillWidth: true; compact: true; variant: LogosButton.Variant.Primary; text: "New document"; onClicked: root.newDraft("Untitled", "# Untitled\n\n", "") }
+                            LogosButton { Layout.fillWidth: true; compact: true; variant: root.mode === "edit" || root.mode === "doc" || root.mode === "fvdoc" ? LogosButton.Variant.Secondary : LogosButton.Variant.Primary; text: "New document"; onClicked: root.newDraft("Untitled", "# Untitled\n\n", "") }
                             LogosButton { Layout.fillWidth: true; Layout.bottomMargin: 6; compact: true; text: root.joinOpen ? "Cancel" : "Join a shared document…"; onClicked: { root.joinOpen = !root.joinOpen; if (root.joinOpen && !(root.mode === "edit" && root.viaReflection)) root.probeReflection() } }
                             ColumnLayout {
                                 visible: root.joinOpen
@@ -3048,7 +3063,7 @@ Item {
                         spacing: 4
                         Repeater {
                             model: [
-                                ["Core " + (root.snap.version || ""), root.coreReachable, root.coreReachable ? "" : "not answering"],
+                                ["Fileverse engine", root.coreReachable, root.coreReachable ? "" : "not answering"],
                                 ["IPFS node", !!root.node.reachable, root.node.reachable ? (root.node.peers !== undefined ? root.node.peers + " peers" : "on") : (root.ipfsMode === "needed" && !/install/.test(root.node.error || "") ? "when needed" : "off")],
                                 ["Logos Storage", !!root.storage.available, root.storage.available ? "on" : "off"]
                             ]
@@ -3086,7 +3101,7 @@ Item {
                 Field {
                     id: linkField
                     Layout.fillWidth: true
-                    placeholderText: "Paste a Fileverse share link (ddocs.new, dsheets.new, docs.fileverse.io) or a fvbc:// link"
+                    placeholderText: "Paste a Fileverse link"
                     onAccepted: root.open(text)
                 }
                 LogosButton {
@@ -3108,7 +3123,7 @@ Item {
             }
 
             // settings (scrolls on its own: it is taller than a small window)
-            ScrollView {
+            LogosScrollView {
                 id: settingsScroll
                 visible: root.showSettings
                 Layout.fillWidth: true
@@ -3132,36 +3147,26 @@ Item {
                         }
                         Caption { text: "PAPER"; Layout.topMargin: 4 }
                         Hint { text: "The colours documents are read and written in (the editors, the preview, documents and slides). The rest of the app keeps Basecamp's colours." }
-                        RowLayout {
-                            Repeater {
-                                model: [{ k: "basecamp", t: "Basecamp" }, { k: "light", t: "Light" }, { k: "dark", t: "Dark" }]
-                                LogosButton {
-                                    compact: true; text: modelData.t
-                                    variant: root.paper === modelData.k ? LogosButton.Variant.Primary : LogosButton.Variant.Secondary
-                                    onClicked: root.setPaper(modelData.k)
-                                }
-                            }
+                        LogosSegmentedControl {
+                             Layout.preferredWidth: implicitWidth + 32   // the chosen bold label is elided at implicitWidth (DS master, 2026-12)
+                            readonly property var opts: [{ k: "basecamp", t: "Basecamp" }, { k: "light", t: "Light" }, { k: "dark", t: "Dark" }]
+                            model: opts.map(function (o) { return o.t })
+                            currentIndex: opts.findIndex(function (o) { return root.paper === o.k })
+                            onActivated: function (index) { var k = opts[index].k; root.setPaper(k) }
                         }
                         Caption { text: "SHARED DOCUMENTS: NETWORKS"; Layout.topMargin: 4 }
                         Hint {
                             text: root.networksSettable
-                                  ? "Where shared documents are published (Reflection's engine, reflection_core, publishes them; the same setting as in Reflection). Logos: Logos Delivery. p2panda: the p2panda network of Reflection's other apps. Both: everyone on either can join, and edits are passed between the two."
-                                  : "Shared documents are published by Reflection's engine (reflection_core), now on " + root.networksLabel(root.reflSyncMode === "p2panda" ? "p2panda" : "logos") + ". Choosing Logos, p2panda or both here needs a newer reflection_core."
+                                  ? "Which network shared documents go over. The same setting as in Reflection. Both: people on either can join."
+                                  : "Shared documents go over " + root.networksLabel(root.reflSyncMode === "p2panda" ? "p2panda" : "logos") + ". To choose the network here, update Reflection."
                         }
-                        RowLayout {
+                        LogosSegmentedControl {
+                             Layout.preferredWidth: implicitWidth + 32   // the chosen bold label is elided at implicitWidth (DS master, 2026-12)
                             visible: root.networksSettable
-                            Repeater {
-                                model: [{ k: "logos", t: "Logos" }, { k: "p2panda", t: "p2panda" }, { k: "both", t: "Both" }]
-                                LogosButton {
-                                    compact: true; text: modelData.t
-                                    variant: root.reflSettings && root.reflSettings.networks === modelData.k ? LogosButton.Variant.Primary : LogosButton.Variant.Secondary
-                                    onClicked: root.refl("set_settings", [JSON.stringify({ networks: modelData.k })], function (raw) {
-                                        var r = root.j(raw)
-                                        if (r && r.ok) { if (r.settings) root.reflSettings = r.settings; root.say("Shared documents: " + root.networksLabel(modelData.k)); root.refreshCollab() }
-                                        else root.fail((r && r.error) || "reflection_core did not take the setting")
-                                    })
-                                }
-                            }
+                            readonly property var opts: [{ k: "logos", t: "Logos" }, { k: "p2panda", t: "p2panda" }, { k: "both", t: "Both" }]
+                            model: opts.map(function (o) { return o.t })
+                            currentIndex: opts.findIndex(function (o) { return root.reflSettings && root.reflSettings.networks === o.k })
+                            onActivated: function (index) { root.setNetworks(opts[index].k) }
                         }
                         Caption { text: "AI PROMPTS"; Layout.topMargin: 4 }
                         Hint { text: "What Fileverse asks the AI in Write with AI and AI chat. Change them to your liking; they are kept on this device only and never shared. Instructions of your own for every app can also be set in AI Gateway." }
@@ -3201,7 +3206,7 @@ Item {
                                 onClicked: root.core("fvdoc_identity", [], function (raw) { var r = root.j(raw); if (r && r.ok) root.copy(r.key, "Key") }) }
                         }
                         Caption { text: "PUBLIC CACHE"; Layout.topMargin: 4 }
-                    Hint { text: "A node on the Logos VPS that keeps copies of published documents (still encrypted), so their links open when your Basecamp is off and from any network. It keeps a document 30 days; publishing or keeping it again renews it. Requests go over Logos Delivery, which needs an RLN membership on testnet. It takes documents from anyone with an LNS name (each part up to 1 MB, a share per name), and larger ones from keys its owner allowed." }
+                    Hint { text: "A Logos node that keeps copies of published documents (still encrypted), so their links open when your Basecamp is off and from any network. It keeps a document 30 days; publishing or keeping it again renews it. Requests go over Logos Delivery, which needs an RLN membership on testnet. It takes documents from anyone with an LNS name (each part up to 1 MB, a share per name), and larger ones from keys its owner allowed." }
                     RowLayout {
                         Layout.fillWidth: true
                         LogosText { Layout.fillWidth: true; elide: Text.ElideMiddle; textFormat: Text.PlainText; font.pixelSize: 12; font.family: Theme.typography.mono
@@ -3224,21 +3229,17 @@ Item {
                         onClicked: root.copy("names set-text " + root.pinName + " " + root.pinEntry + " " + root.pinKey, "Command")
                     }
                     RowLayout {
-                        LogosText { textFormat: Text.PlainText; font.pixelSize: 12; color: Theme.palette.textSecondary; text: "After publishing:" }
-                        LogosButton { compact: true; text: "Keep on the cache"; variant: root.pinAfterPublish ? LogosButton.Variant.Primary : LogosButton.Variant.Secondary; onClicked: root.setPinAfterPublish(true) }
-                        LogosButton { compact: true; text: "Only when I ask"; variant: !root.pinAfterPublish ? LogosButton.Variant.Primary : LogosButton.Variant.Secondary; onClicked: root.setPinAfterPublish(false) }
+                                                LogosSwitch { checked: root.pinAfterPublish; text: "Keep published documents on the cache"; onToggled: root.setPinAfterPublish(checked) }
                     }
                     Caption { text: "IPFS GATEWAYS"; Layout.topMargin: 4 }
                         Hint { text: "Tried after your own node, one per line. Every block is checked against its hash, so a gateway can fail but cannot change content." }
-                        ScrollView {
+                        LogosScrollView {
                             Layout.fillWidth: true
                             Layout.preferredHeight: 80
-                            TextArea {
+                            LogosTextArea {
                                 id: gwField
-                                color: Theme.palette.text
-                                font.pixelSize: 13
+                                font.pixelSize: Theme.typography.secondaryText
                                 font.family: Theme.typography.mono
-                                background: Rectangle { color: Theme.palette.backgroundInset; radius: Theme.spacing.radiusLarge; border.color: Theme.palette.borderSubtle }
                             }
                         }
                         RowLayout {
@@ -3254,15 +3255,12 @@ Item {
                         }
                         Caption { text: "IPFS NODE"; Layout.topMargin: 8 }
                         Hint { text: "A running IPFS node takes part in the IPFS network and uses bandwidth. Documents also open without it (public gateways and Logos Storage). Off: never started; publishing then goes to Logos Storage only. When needed: started for Keep on my IPFS, Back up and Publish, and stopped 10 minutes after. Always on: started whenever Fileverse runs." }
-                        RowLayout {
-                            Repeater {
-                                model: [{ k: "off", t: "Off" }, { k: "needed", t: "When needed" }, { k: "always", t: "Always on" }]
-                                LogosButton {
-                                    compact: true; text: modelData.t
-                                    variant: root.ipfsMode === modelData.k ? LogosButton.Variant.Primary : LogosButton.Variant.Secondary
-                                    onClicked: root.setIpfsMode(modelData.k)
-                                }
-                            }
+                        LogosSegmentedControl {
+                             Layout.preferredWidth: implicitWidth + 32   // the chosen bold label is elided at implicitWidth (DS master, 2026-12)
+                            readonly property var opts: [{ k: "off", t: "Off" }, { k: "needed", t: "When needed" }, { k: "always", t: "Always on" }]
+                            model: opts.map(function (o) { return o.t })
+                            currentIndex: opts.findIndex(function (o) { return root.ipfsMode === o.k })
+                            onActivated: function (index) { var k = opts[index].k; root.setIpfsMode(k) }
                         }
                         LogosText {
                             Layout.fillWidth: true; wrapMode: Text.WordWrap; textFormat: Text.PlainText; font.pixelSize: 12
@@ -3287,7 +3285,7 @@ Item {
                             color: root.storage.available ? Theme.palette.success : Theme.palette.textTertiary
                             text: root.storage.available ? ("Logos Storage: available (" + (root.snap.storedBlocks || 0) + " blocks copied there). Read from when IPFS has nothing.") : "Logos Storage is not available in this Basecamp."
                         }
-                        Hint { text: "Gnosis RPC: " + (root.snap.rpc || "eth_rpc_module") + ". Change the endpoint (or a proxy/Tor) in the Ethereum RPC app." }
+                        Hint { text: "Gnosis is read through the Ethereum RPC app" + (root.snap.rpc ? " (" + root.snap.rpc + ")" : "") + ". Change the endpoint there." }
                     }
                 }
             }
@@ -3341,17 +3339,15 @@ Item {
                     LogosButton { compact: true; variant: LogosButton.Variant.Primary; text: "Choose backup file…"; onClicked: backupDialog.open() }
                     Hint { text: "or paste its contents:" }
                 }
-                ScrollView {
+                LogosScrollView {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 140
-                    TextArea {
+                    LogosTextArea {
                         id: backupText
-                        color: Theme.palette.text
-                        font.pixelSize: 12
+                        font.pixelSize: Theme.typography.secondaryText
                         font.family: Theme.typography.mono
                         wrapMode: TextEdit.WrapAnywhere
                         placeholderText: "{ \"portalAddress\": \"0x…\", … }"
-                        background: Rectangle { color: Theme.palette.backgroundInset; radius: Theme.spacing.radiusLarge; border.color: Theme.palette.borderSubtle }
                     }
                 }
                 LogosButton {
@@ -3417,13 +3413,12 @@ Item {
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 6
-                    Repeater {
-                        model: [{ k: "all", t: "All" }, { k: "fileverse", t: "Fileverse" }, { k: "local", t: "Local" }, { k: "shared", t: "Shared" }]
-                        LogosButton {
-                            compact: true; text: modelData.t
-                            variant: root.filesKind === modelData.k ? LogosButton.Variant.Primary : LogosButton.Variant.Secondary
-                            onClicked: root.filesKind = modelData.k
-                        }
+                    LogosSegmentedControl {
+                         Layout.preferredWidth: implicitWidth + 32   // the chosen bold label is elided at implicitWidth (DS master, 2026-12)
+                        readonly property var opts: [{ k: "all", t: "All" }, { k: "fileverse", t: "Fileverse" }, { k: "local", t: "Local" }, { k: "shared", t: "Shared" }]
+                        model: opts.map(function (o) { return o.t })
+                        currentIndex: opts.findIndex(function (o) { return root.filesKind === o.k })
+                        onActivated: function (index) { root.filesKind = opts[index].k }
                     }
                     Field {
                         Layout.fillWidth: true
@@ -3440,7 +3435,7 @@ Item {
                         clip: true
                         spacing: 2
                         model: root.shownPortalFiles
-                        ScrollBar.vertical: ScrollBar {}
+                        ScrollBar.vertical: LogosScrollBar {}
                         delegate: FileRow {
                             width: ListView.view.width
                             readonly property bool local: modelData.src === "local"
@@ -3487,7 +3482,7 @@ Item {
                         Hint {
                             Layout.fillWidth: false
                             text: !root.docv ? "" : ((root.docv.kind === "dsheet" ? "Sheet" : "Doc") + " · "
-                                  + (root.docv.layout === "logos" ? "published from Basecamp" : (root.docv.layout + " portal " + root.shortId(root.docv.portal) + " #" + root.docv.fileId))
+                                  + (root.docv.layout === "logos" ? "published from Basecamp" : "from a Fileverse portal")
                                   + (root.docv.updatedAt ? " · updated " + root.ago(root.docv.updatedAt) : ""))
                         }
                         Chip { visible: root.kept; text: "On my IPFS"; tint: Theme.palette.info }
@@ -3500,7 +3495,7 @@ Item {
                 visible: !root.showSettings && (root.mode === "doc" && root.docv !== null)
                 Layout.fillWidth: true
                 spacing: Theme.spacing.small
-                LogosButton { visible: root.coreSlides.length > 0; compact: true; variant: LogosButton.Variant.Primary; text: "Present"; onClicked: root.present() }
+                LogosButton { visible: root.coreSlides.length > 0; compact: true; text: "Present"; onClicked: root.present() }
                 LogosButton { visible: root.docDraftId !== ""; compact: true; variant: LogosButton.Variant.Primary; text: "Edit"; onClicked: { root.section = "drafts"; root.openDraft(root.docDraftId) } }
                 LogosButton { visible: root.docDraftId === "" && root.docCopyId !== ""; compact: true; text: "Edit my copy"; onClicked: { root.section = "drafts"; root.openDraft(root.docCopyId) } }
                 LogosButton { visible: root.docv && root.docv.markdown !== undefined && root.docDraftId === ""; compact: true; text: root.docCopyId !== "" ? "New copy" : "Edit a copy"; onClicked: root.newDraft(root.docv.title || "Untitled", root.docv.markdownBody !== undefined ? root.docv.markdownBody : root.docv.markdown, root.docUrl) }
@@ -3595,32 +3590,37 @@ Item {
                             text: on ? "Hide my cursor" : "Share my cursor"
                             onClicked: root.refl("set_settings", [JSON.stringify({ shareCursor: !on })], function () { root.refreshCollab(); if (!on) root.sendCursor() })
                             HoverHandler { id: cursorHover }
-                            ToolTip.visible: cursorHover.hovered
-                            ToolTip.text: on ? "The others on Reflection notes see where you are in the text. Same setting as Reflection's \"Share my cursor\"."
-                                             : "Show the others on Reflection notes where you are in the text. Same setting as Reflection's \"Share my cursor\"."
+                            LogosToolTip {
+                                visible: cursorHover.hovered
+                                text: parent.on ? "The others on Reflection notes see where you are in the text. Same setting as Reflection's \"Share my cursor\"."
+                                      : "Show the others on Reflection notes where you are in the text. Same setting as Reflection's \"Share my cursor\"."
+                            }
                         }
                         LogosButton {
                             visible: root.isShared; compact: true
                             text: "Stop sharing"
-                            onClicked: root.stopSharing()
-                            HoverHandler { id: leaveHover }
-                            ToolTip.visible: leaveHover.hovered
-                            ToolTip.text: "Stop syncing this document on this device. Its text stays here, private; the others keep their copies and can go on editing together (the note stays in Reflection)."
+                            onClicked: root.confirm("Stop sharing “" + ((root.draft && root.draft.title) || "this document") + "”?",
+                                                    "It stops syncing on this device. Its text stays here, private. The others keep their copies and can go on editing together.",
+                                                    "Stop sharing", function () { root.stopSharing() })
                         }
                         LogosButton {
                             visible: !root.isShared && !!root.draft && !root.viaReflection
                             compact: true; text: "Share…"
                             onClicked: root.shareClicked()
                             HoverHandler { id: shareBtnHover }
-                            ToolTip.visible: shareBtnHover.hovered
-                            ToolTip.text: "Edit this document together with others, live. You get an id to send them; anyone with it can read and write. It also opens in the Reflection apps."
+                            LogosToolTip {
+                                visible: shareBtnHover.hovered
+                                text: "Edit this document together with others, live. You get an id to send them; anyone with it can read and write. It also opens in the Reflection apps."
+                            }
                         }
                         LogosButton {
                             visible: !!root.draft; compact: true; text: "Send for review…"
                             onClicked: root.fvNewOpen = true
                             HoverHandler { id: reviewBtnHover }
-                            ToolTip.visible: reviewBtnHover.hovered
-                            ToolTip.text: "Make a review document from this draft: agents and people comment, suggest edits and write revisions; you decide. You get a link to hand to them (it carries the key)."
+                            LogosToolTip {
+                                visible: reviewBtnHover.hovered
+                                text: "Make a review document from this draft: agents and people comment, suggest edits and write revisions; you decide. You get a link to hand to them (it carries the key)."
+                            }
                         }
                         LogosButton { visible: root.coreSlides.length > 0; compact: true; text: "Present"; onClicked: root.present() }
                         LogosButton {
@@ -3661,30 +3661,36 @@ Item {
                         LogosButton {
                             visible: root.isShared && root.viaReflection
                             compact: true
-                            variant: root.teamOpen ? LogosButton.Variant.Primary : LogosButton.Variant.Secondary
+                            variant: LogosButton.Variant.Secondary
                             text: "👥 Team chat" + (root.teamUnread > 0 ? " (" + root.teamUnread + ")" : "")
                             onClicked: root.teamToggle()
                             HoverHandler { id: teamHover }
-                            ToolTip.visible: teamHover.hovered
-                            ToolTip.text: "Chat with the people editing this document (Logos Chat). Everyone who opens it is added automatically."
+                            LogosToolTip {
+                                visible: teamHover.hovered
+                                text: "Chat with the people editing this document (Logos Chat). Everyone who opens it is added automatically."
+                            }
                         }
                         LogosButton {
                             compact: true
-                            variant: root.chatOpen ? LogosButton.Variant.Primary : LogosButton.Variant.Secondary
+                            variant: LogosButton.Variant.Secondary
                             text: root.chatBusy ? "💬 AI chat…" : "💬 AI chat"
                             onClicked: root.chatToggle()
                             HoverHandler { id: chatHover }
-                            ToolTip.visible: chatHover.hovered
-                            ToolTip.text: "Talk with an AI about this document; it can propose edits for you to apply. Uses the AI Gateway app. The chat stays on this device."
+                            LogosToolTip {
+                                visible: chatHover.hovered
+                                text: "Talk with an AI about this document; it can propose edits for you to apply. Uses the AI Gateway app. The chat stays on this device."
+                            }
                         }
                         LogosButton {
                             compact: true
-                            variant: root.aiOpen ? LogosButton.Variant.Primary : LogosButton.Variant.Secondary
+                            variant: LogosButton.Variant.Secondary
                             text: root.aiBusy ? "✨ AI is writing…" : "✨ Write with AI"
                             onClicked: { root.aiOpen = !root.aiOpen; root.aiField = ""; root.aiNote = "" }
                             HoverHandler { id: aiHover }
-                            ToolTip.visible: aiHover.hovered
-                            ToolTip.text: "Continue, rewrite, summarize, translate or ask about the selection or this paragraph. Uses the AI Gateway app, which shows what is sent and lets you pick the model."
+                            LogosToolTip {
+                                visible: aiHover.hovered
+                                text: "Continue, rewrite, summarize, translate or ask about the selection or this paragraph. Uses the AI Gateway app, which shows what is sent and lets you pick the model."
+                            }
                         }
                         // shared: who else has it open (a dot each), and the transport
                         Row {
@@ -3696,7 +3702,7 @@ Item {
                                     width: 24; height: 24; radius: 12; color: modelData.color; border.color: Theme.palette.background; border.width: 2
                                     LogosText { anchors.centerIn: parent; textFormat: Text.PlainText; font.pixelSize: 11; font.weight: Theme.typography.weightBold; color: "white"; text: (modelData.name || "?").charAt(0).toUpperCase() }
                                     HoverHandler { id: peerHover }
-                                    ToolTip.visible: peerHover.hovered; ToolTip.text: modelData.name
+                                    LogosToolTip { visible: peerHover.hovered; text: modelData.name }
                                 }
                             }
                         }
@@ -3706,10 +3712,12 @@ Item {
                                   + (root.collabOnline.length === 0 ? " · only you here" : (" · " + (root.collabOnline.length + 1) + " here"))
                             tint: root.collab.transport && root.collab.transport.connected ? Theme.palette.success : Theme.palette.warning
                             HoverHandler { id: shareHover }
-                            ToolTip.visible: shareHover.hovered
-                            ToolTip.text: "A Reflection note: also opens in the Reflection apps. Published by reflection_core on " + root.networksLabel(root.collab.networks) + " (Settings in Fileverse or Reflection)."
-                                          + (root.networkStatusText(root.collab.networkStatus) !== "" ? " " + root.networkStatusText(root.collab.networkStatus)
-                                             : (root.collab.transport && root.collab.transport.status ? " " + root.collab.transport.status : ""))
+                            LogosToolTip {
+                                visible: shareHover.hovered
+                                text: "Shared through Reflection on " + root.networksLabel(root.collab.networks) + ". It also opens in the Reflection app."
+                                      + (root.networkStatusText(root.collab.networkStatus) !== "" ? " " + root.networkStatusText(root.collab.networkStatus)
+                                      : (root.collab.transport && root.collab.transport.status ? " " + root.collab.transport.status : ""))
+                            }
                         }
                         // reflection_core 0.6.2+: changes still on their way, either direction
                         Chip {
@@ -3720,21 +3728,23 @@ Item {
                             text: behind ? "catching up…" : "sending…"
                             tint: Theme.palette.warning
                             HoverHandler { id: deliveryHover }
-                            ToolTip.visible: deliveryHover.hovered
-                            ToolTip.text: behind
-                                          ? "Some of the others' changes have not arrived yet. reflection_core keeps asking for them; the text fills in when they come. Keep the document open."
-                                          : "Your latest changes have not been sent yet. They go out as soon as the network lets them."
+                            LogosToolTip {
+                                visible: deliveryHover.hovered
+                                text: parent.behind
+                                      ? "Some of the others' changes have not arrived yet. Reflection keeps asking for them; the text fills in when they come. Keep the document open."
+                                      : "Your latest changes have not been sent yet. They go out as soon as the network lets them."
+                            }
                         }
-                        Chip { visible: root.viaReflection && !root.isShared; text: "shared · reflection_core not answering"; tint: Theme.palette.warning }
+                        Chip { visible: root.viaReflection && !root.isShared; text: "shared · Reflection not answering"; tint: Theme.palette.warning }
                         LogosButton { visible: !!(root.draft && root.draft.published); compact: true; text: "Copy link"; onClicked: root.copy(root.draft.published.link, "Link") }
                         LogosButton { visible: !!(root.draft && root.draft.published); compact: true; text: "Open published"; onClicked: root.open(root.draft.published.link) }
                         LogosButton {
                             visible: !!(root.draft && root.draft.published) && !(root.pinOf(root.draft) && root.pinOf(root.draft).state === "kept")
                             compact: true; enabled: !root.busyWith("pin")
                             text: root.busyWith("pin") ? (root.progressOf("pin") || "Copying to the public cache…") : "Keep on the public cache"
-                            onClicked: root.pinDraft()
-                            ToolTip.visible: hovered; ToolTip.delay: 500
-                            ToolTip.text: "Copies the published (encrypted) document to the public cache on the Logos VPS, so its link opens when this Basecamp is off. Keep Basecamp open until it says kept. Costs one Logos Delivery message."
+                            onClicked: root.confirm("Keep this document on the public cache?",
+                                                    "Copies the published (encrypted) document to the public cache, so its link opens when this Basecamp is off. Keep Basecamp open until it says kept. Costs one Logos Delivery message.",
+                                                    "Keep on the cache", function () { root.pinDraft() })
                         }
                         Chip {
                             readonly property var pin: root.pinOf(root.draft)
@@ -3911,7 +3921,7 @@ Item {
                                       + (root.aiWho(root.aiResult) ? " · " + root.aiWho(root.aiResult) : "")
                                       + " — review it, then choose where it goes") : ""
                             }
-                            ScrollView {
+                            LogosScrollView {
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: Math.min(aiText.implicitHeight + 8, 220)
                                 clip: true
@@ -3943,7 +3953,7 @@ Item {
                         border.color: root.paperBorder
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        ScrollView {
+                        LogosScrollView {
                             id: richScroll
                             anchors.fill: parent
                             anchors.margins: 1
@@ -3994,9 +4004,10 @@ Item {
                                     if (l) root.openLink(l)
                                 }
                                 HoverHandler { cursorShape: richArea.hoveredLink ? Qt.PointingHandCursor : Qt.IBeamCursor }
-                                ToolTip.visible: richArea.hoveredLink !== ""
-                                ToolTip.delay: 600
-                                ToolTip.text: "Ctrl+click to open the link"
+                                LogosToolTip {
+                                    visible: richArea.hoveredLink !== ""
+                                    text: "Ctrl+click to open the link"
+                                }
                                 // Basecamp binds Ctrl+K (its search), and Tab moves the focus: take them
                                 // while the editor has focus
                                 Keys.onShortcutOverride: function (e) {
@@ -4050,7 +4061,7 @@ Item {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         orientation: Qt.Horizontal
-                        ScrollView {
+                        LogosScrollView {
                             SplitView.preferredWidth: parent.width / 2
                             SplitView.minimumWidth: 200
                             TextArea {
@@ -4117,7 +4128,7 @@ Item {
                                 clip: true
                                 spacing: 8
                                 model: root.mode === "edit" && !root.visualEdit ? root.blocks : []
-                                ScrollBar.vertical: ScrollBar {}
+                                ScrollBar.vertical: LogosScrollBar {}
                                 delegate: Loader {
                                     width: previewList.width - 12
                                     property var b: modelData
@@ -4144,20 +4155,20 @@ Item {
                         RowLayout {
                             Layout.fillWidth: true
                             LogosText { Layout.fillWidth: true; textFormat: Text.PlainText; font.pixelSize: 15; font.weight: Theme.typography.weightBold; text: "👥 Team chat" }
-                            LogosButton { compact: true; text: "✕"; onClicked: root.teamToggle() }
+                            LogosIconButton { iconSource: LogosIcons.close; size: 32; flat: true; Accessible.name: "Close team chat"; onClicked: root.teamToggle() }
                         }
                         // not on yet: what it does, and the switch
                         ColumnLayout {
                             visible: !root.teamOn
                             Layout.fillWidth: true; spacing: 8
-                            Hint { text: "Talk with the people editing this document, beside it. Uses Logos Chat (the chat_module that the Chat app installs): end-to-end encrypted, over Logos Delivery. Everyone who opens this document with team chat on is added to its group." }
+                            Hint { text: "Talk with the people editing this document, beside it. Uses Logos Chat: end-to-end encrypted, over Logos Delivery. Everyone who opens this document with team chat on is added to its group." }
                             Hint { text: "Turning it on creates your Logos Chat account on this computer (if the Chat app hasn't yet) and publishes it to the chat registry. Others see your chat address next to your presence in this document." }
                             LogosButton { compact: true; variant: LogosButton.Variant.Primary; text: "Turn on team chat"; onClicked: root.teamEnable() }
                         }
                         Hint {
                             visible: root.teamOn && root.teamMod.checked && !root.teamMod.available
                             color: Theme.palette.warning
-                            text: "Team chat needs Logos Chat. In Basecamp, open Discover Applications and install “Chat” (it brings chat_module and Logos Delivery), then reopen this document."
+                            text: "Team chat needs Logos Chat. In Basecamp, open Discover Applications and install “Chat”, then reopen this document."
                         }
                         Hint {
                             visible: root.teamOn && root.teamMod.available && !root.teamMod.inited && root.teamMod.error !== ""
@@ -4219,24 +4230,24 @@ Item {
                             compact: true; text: "✨ Draft a proposal from this chat"
                             onClicked: root.teamPropose()
                             HoverHandler { id: proposeHover }
-                            ToolTip.visible: proposeHover.hovered
-                            ToolTip.text: "Sends the chat and the document to your AI (AI chat): it proposes edits as cards you apply or dismiss. Everyone's messages go to your AI provider, and the chat is told."
+                            LogosToolTip {
+                                visible: proposeHover.hovered
+                                text: "Sends the chat and the document to your AI (AI chat): it proposes edits as cards you apply or dismiss. Everyone's messages go to your AI provider, and the chat is told."
+                            }
                         }
                         RowLayout {
                             visible: root.teamOn && !(root.teamMod.checked && (!root.teamMod.available || !root.teamMod.inited))
                             Layout.fillWidth: true
                             spacing: 6
-                            ScrollView {
+                            LogosScrollView {
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: Math.min(Math.max(teamInput.implicitHeight, 36), 120)
-                                TextArea {
+                                LogosTextArea {
                                     id: teamInput
                                     enabled: root.teamConvo !== ""
                                     placeholderText: root.teamConvo ? "Message the editors…" : "Waiting for the chat…"
                                     wrapMode: TextEdit.Wrap
-                                    font.pixelSize: 13; font.family: Theme.typography.publicSans
-                                    color: Theme.palette.text
-                                    background: Rectangle { radius: 8; color: Theme.palette.backgroundInset; border.color: teamInput.activeFocus ? Theme.palette.primary : Theme.palette.borderHairline }
+                                    font.pixelSize: Theme.typography.secondaryText; font.family: Theme.typography.publicSans
                                     Keys.onReturnPressed: function (e) {
                                         if (e.modifiers & Qt.ShiftModifier) { e.accepted = false; return }
                                         e.accepted = true
@@ -4265,7 +4276,7 @@ Item {
                             Layout.fillWidth: true
                             LogosText { Layout.fillWidth: true; textFormat: Text.PlainText; font.pixelSize: 15; font.weight: Theme.typography.weightBold; text: "💬 AI chat" }
                             LogosButton { compact: true; text: "New chat"; enabled: root.chatMsgs.length > 0 && !root.chatBusy; onClicked: root.chatClear() }
-                            LogosButton { compact: true; text: "✕"; onClicked: root.chatToggle() }
+                            LogosIconButton { iconSource: LogosIcons.close; size: 32; flat: true; Accessible.name: "Close AI chat"; onClicked: root.chatToggle() }
                         }
                         Hint { text: "About this document. The AI sees it and what changes in it, and can propose edits; you decide what goes in. The chat stays on this device." }
                         ListView {
@@ -4403,7 +4414,7 @@ Item {
                                                 spacing: 6
                                                 // a card that did not fit can be tried again (the matching got looser in 0.18.4)
                                                 visible: editCard.modelData.state === "new" || editCard.modelData.state === "missing"
-                                                LogosButton { compact: true; variant: LogosButton.Variant.Primary; text: "Apply"; onClicked: root.chatApply(msgItem.index, editCard.index) }
+                                                LogosButton { compact: true; text: "Apply"; onClicked: root.chatApply(msgItem.index, editCard.index) }
                                                 LogosButton { compact: true; text: "Dismiss"; onClicked: root.chatSetEdit(msgItem.index, editCard.index, "dismissed") }
                                             }
                                             LogosText {
@@ -4436,16 +4447,14 @@ Item {
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: 6
-                            ScrollView {
+                            LogosScrollView {
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: Math.min(Math.max(chatInput.implicitHeight, 36), 120)
-                                TextArea {
+                                LogosTextArea {
                                     id: chatInput
                                     placeholderText: "Ask about the document or ask for a change…"
                                     wrapMode: TextEdit.Wrap
-                                    font.pixelSize: 13; font.family: Theme.typography.publicSans
-                                    color: Theme.palette.text
-                                    background: Rectangle { radius: 8; color: Theme.palette.backgroundInset; border.color: chatInput.activeFocus ? Theme.palette.primary : Theme.palette.borderHairline }
+                                    font.pixelSize: Theme.typography.secondaryText; font.family: Theme.typography.publicSans
                                     // Enter sends, Shift+Enter is a new line
                                     Keys.onReturnPressed: function (e) {
                                         if (e.modifiers & Qt.ShiftModifier) { e.accepted = false; return }
@@ -4495,7 +4504,7 @@ Item {
                     clip: true
                     spacing: 8
                     model: root.mode === "doc" ? root.blocks : []
-                    ScrollBar.vertical: ScrollBar {}
+                    ScrollBar.vertical: LogosScrollBar {}
                     delegate: Item {
                         width: docList.width
                         height: pageBlock.height
@@ -4538,14 +4547,14 @@ Item {
                         clip: true
                         contentWidth: sheetList.width
                         flickableDirection: Flickable.HorizontalFlick
-                        ScrollBar.horizontal: ScrollBar {}
+                        ScrollBar.horizontal: LogosScrollBar {}
                         ListView {
                             id: sheetList
                             height: parent.height
                             width: 48 + 120 * (root.sheet && root.sheet.rows.length ? root.sheet.rows[0].length : 0)
                             clip: true
                             model: root.sheet ? root.sheet.rows.length + 1 : 0
-                            ScrollBar.vertical: ScrollBar {}
+                            ScrollBar.vertical: LogosScrollBar {}
                             delegate: Row {
                                 property int r: index - 1
                                 Rectangle {
@@ -4597,9 +4606,9 @@ Item {
                         }
                     }
                     LogosButton { compact: true; text: root.busyWith("fvdoc") ? "Refreshing…" : "Refresh"; enabled: !root.busyWith("fvdoc"); onClicked: root.fvRefresh()
-                                  ToolTip.visible: hovered; ToolTip.text: "New comments and revisions also show up by themselves, within 30 seconds." }
+                                  LogosToolTip { visible: parent.hovered; text: "New comments and revisions also show up by themselves, within 30 seconds." } }
                     LogosButton { compact: true; text: "Copy link"; onClicked: root.copy(root.fvLink, "Review link")
-                                  ToolTip.visible: hovered; ToolTip.text: "The link carries the key: whoever has it can read and comment. Hand it to agents and people you want in the review." }
+                                  LogosToolTip { visible: parent.hovered; text: "The link carries the key: whoever has it can read and comment. Hand it to agents and people you want in the review." } }
                 }
                 Repeater {
                     model: (root.fvState && root.fvState.forks) || []
@@ -4617,15 +4626,14 @@ Item {
                             RowLayout {
                                 Layout.fillWidth: true; visible: root.fvOld === null
                                 Hint { Layout.fillWidth: true; text: root.fvSource ? "Select a passage to comment on it or suggest an edit." : "Rendered. Switch to Markdown to select a passage." }
-                                LogosButton { compact: true; text: "Markdown"; variant: root.fvSource ? LogosButton.Variant.Primary : LogosButton.Variant.Secondary; onClicked: root.fvSource = true }
-                                LogosButton { compact: true; text: "Rendered"; variant: !root.fvSource ? LogosButton.Variant.Primary : LogosButton.Variant.Secondary; onClicked: root.fvSource = false }
+                                LogosSegmentedControl { Layout.preferredWidth: implicitWidth + 32; model: ["Markdown", "Rendered"]; currentIndex: root.fvSource ? 0 : 1; onActivated: function (index) { root.fvSource = index === 0 } }
                             }
                             RowLayout {
                                 Layout.fillWidth: true; visible: root.fvOld !== null
                                 Hint { Layout.fillWidth: true; text: root.fvOld ? "Revision by " + root.fvName(root.fvOld.author) + ": " + (root.fvOld.message || "") + ". Below: what changed from it to the newest revision (+ added, − removed)." : "" }
                                 LogosButton { compact: true; text: "Back to the newest"; onClicked: root.fvOld = null }
                             }
-                            ScrollView {
+                            LogosScrollView {
                                 Layout.fillWidth: true; Layout.fillHeight: true; clip: true
                                 TextArea {
                                     id: fvText
@@ -4672,21 +4680,17 @@ Item {
                         Layout.preferredWidth: Math.min(440, root.width * 0.38); Layout.fillHeight: true
                         ColumnLayout {
                             anchors.fill: parent; anchors.margins: 12; spacing: 8
-                            // tabs: one of the three always shows, and the selected one is marked
-                            RowLayout {
-                                Layout.fillWidth: true; spacing: 6
+                            // tabs: one of the three always shows
+                            LogosTabBar {
+                                id: fvTabs
+                                Layout.fillWidth: true
                                 readonly property var all: (root.fvState && root.fvState.threads) || []
-                                LogosButton { compact: true; Layout.fillWidth: true
-                                              text: "Review (" + parent.all.filter(function (t) { return t.status === "open" }).length + ")"
-                                              variant: !root.fvPanelRevisions && !root.fvPanelSettings ? LogosButton.Variant.Primary : LogosButton.Variant.Secondary
-                                              onClicked: { root.fvPanelRevisions = false; root.fvPanelSettings = false } }
-                                LogosButton { compact: true; Layout.fillWidth: true
-                                              text: "Revisions (" + ((root.fvState && root.fvState.revisions) || []).length + ")"
-                                              variant: root.fvPanelRevisions ? LogosButton.Variant.Primary : LogosButton.Variant.Secondary
-                                              onClicked: { root.fvPanelRevisions = true; root.fvPanelSettings = false } }
-                                LogosButton { compact: true; Layout.fillWidth: true; text: "People"
-                                              variant: root.fvPanelSettings ? LogosButton.Variant.Primary : LogosButton.Variant.Secondary
-                                              onClicked: { root.fvPanelSettings = true; root.fvPanelRevisions = false } }
+                                currentIndex: root.fvPanelSettings ? 2 : root.fvPanelRevisions ? 1 : 0
+                                LogosTabButton { text: "Review (" + fvTabs.all.filter(function (t) { return t.status === "open" }).length + ")"
+                                                 onClicked: { root.fvPanelRevisions = false; root.fvPanelSettings = false } }
+                                LogosTabButton { text: "Revisions (" + ((root.fvState && root.fvState.revisions) || []).length + ")"
+                                                 onClicked: { root.fvPanelRevisions = true; root.fvPanelSettings = false } }
+                                LogosTabButton { text: "People"; onClicked: { root.fvPanelRevisions = false; root.fvPanelSettings = true } }
                             }
                             // threads
                             RowLayout {
@@ -4738,7 +4742,7 @@ Item {
                                             LogosButton { compact: true; text: "Reply"; enabled: thReply.text.trim() !== "" && !root.busyWith("fvpost")
                                                 onClicked: { root.fvPost({ type: "reply", to: th.modelData.id, text: thReply.text.trim() }, "Reply posted"); thReply.text = "" } }
                                             LogosButton { visible: th.modelData.type === "suggest" && th.modelData.status !== "declined" && th.modelData.inHead && root.fvCanRevise
-                                                compact: true; variant: LogosButton.Variant.Primary; text: "Apply"; enabled: !root.busyWith("fvpost")
+                                                compact: true; text: "Apply"; enabled: !root.busyWith("fvpost")
                                                 onClicked: root.fvApply([th.modelData.id]) }
                                             LogosButton { visible: root.fvCanDecide && th.modelData.status === "open" && th.modelData.type === "suggest"; compact: true; text: "Accept"
                                                 onClicked: { root.fvPost({ type: "decide", to: th.modelData.id, verdict: "accepted", reason: thReply.text.trim() }, "Accepted"); thReply.text = "" } }
@@ -4796,10 +4800,8 @@ Item {
                                 Hint { text: "May the author accept, decline and resolve on its own? Off: it replies and applies; people decide." }
                                 RowLayout {
                                     readonly property bool on: !!(root.fvState && root.fvState.settings && root.fvState.settings.authorMayDecide)
-                                    LogosButton { compact: true; text: "People decide"; variant: !parent.on ? LogosButton.Variant.Primary : LogosButton.Variant.Secondary
-                                        onClicked: root.fvPost({ type: "config", settings: { authorMayDecide: false } }, "People decide") }
-                                    LogosButton { compact: true; text: "Author may decide too"; variant: parent.on ? LogosButton.Variant.Primary : LogosButton.Variant.Secondary
-                                        onClicked: root.fvPost({ type: "config", settings: { authorMayDecide: true } }, "The author may decide too") }
+                                    LogosSwitch { checked: parent.on; text: "The author may decide too"
+                                                  onToggled: root.fvPost({ type: "config", settings: { authorMayDecide: checked } }, checked ? "The author may decide too" : "People decide") }
                                 }
                             }
                             Item { visible: root.fvPanelSettings; Layout.fillHeight: true }   // keeps the People tab at the top
@@ -5404,7 +5406,7 @@ Item {
                 LogosText { Layout.fillWidth: true; textFormat: Text.PlainText; font.pixelSize: 16; font.weight: Theme.typography.weightBold
                             text: "Send “" + (root.draft ? root.draft.title || "Untitled" : "") + "” for review" }
                 Hint { text: "Makes a review document from this draft's text, owned by you. You get a link to hand to agents and people (it carries the key: whoever has it can read and comment). They comment and suggest; you decide, and give roles under People & settings. Your draft stays as it is." }
-                Field { id: fvNewLoc; Layout.fillWidth: true; placeholderText: "Where: empty = a new folder on the mesh file server (files.pi5); or dir:/path, or https://…" }
+                Field { id: fvNewLoc; Layout.fillWidth: true; placeholderText: "Where (optional): a folder address; empty = a new folder on your file share" }
                 RowLayout {
                     Item { Layout.fillWidth: true }
                     LogosButton { compact: true; text: "Cancel"; onClicked: root.fvNewOpen = false }
@@ -5452,28 +5454,27 @@ Item {
                           : root.promptEdit.key === "chat" ? "The start of the AI chat's instructions. Fileverse adds after it where the document is and how to propose edits; that part stays, because the edit cards depend on it. Applies from the next AI chat you open."
                           : "What to ask the AI. It gets this with the selection, or the paragraph the cursor is in."
                 }
-                ScrollView {
+                LogosScrollView {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 200
-                    TextArea {
+                    LogosTextArea {
                         id: promptText
                         wrapMode: TextEdit.Wrap
                         font.family: Theme.typography.publicSans
                         selectByMouse: true
-                        color: Theme.palette.text
-                        font.pixelSize: 13
-                        background: Rectangle { color: Theme.palette.backgroundInset; radius: Theme.spacing.radiusLarge; border.color: promptText.activeFocus ? Theme.palette.primary : Theme.palette.borderSubtle }
+                        font.pixelSize: Theme.typography.secondaryText
                     }
                 }
                 RowLayout {
                     visible: promptCol.mine
                     spacing: Theme.spacing.small
-                    LogosText { textFormat: Text.PlainText; font.pixelSize: 12; color: Theme.palette.textSecondary; text: "The answer:" }
-                    Repeater {
-                        model: [{ k: "replace", t: "Replaces the text" }, { k: "below", t: "Goes below" }, { k: "cursor", t: "Continues at the cursor" }]
-                        LogosButton { compact: true; text: modelData.t
-                                      variant: root.promptHow === modelData.k ? LogosButton.Variant.Primary : LogosButton.Variant.Secondary
-                                      onClicked: root.promptHow = modelData.k }
+                    LogosText { textFormat: Text.PlainText; font.pixelSize: Theme.typography.secondaryText; color: Theme.palette.textSecondary; text: "The answer:" }
+                    LogosSegmentedControl {
+                         Layout.preferredWidth: implicitWidth + 32   // the chosen bold label is elided at implicitWidth (DS master, 2026-12)
+                        readonly property var opts: [{ k: "replace", t: "Replaces the text" }, { k: "below", t: "Goes below" }, { k: "cursor", t: "Continues at the cursor" }]
+                        model: opts.map(function (o) { return o.t })
+                        currentIndex: opts.findIndex(function (o) { return root.promptHow === o.k })
+                        onActivated: function (index) { root.promptHow = opts[index].k }
                     }
                 }
                 Hint { visible: promptCol.mine && root.promptHow === "cursor"; text: "Works on the text before the cursor, like Continue writing." }

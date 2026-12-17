@@ -7,8 +7,8 @@ import QtQuick.Window
 
 Window {
     id: win
-    width: 1200
-    height: 800
+    width: Number(Qt.application.arguments.filter(function (a) { return /^--w=/.test(a) }).map(function (a) { return a.substring(4) })[0] || 1200)
+    height: Number(Qt.application.arguments.filter(function (a) { return /^--h=/.test(a) }).map(function (a) { return a.substring(4) })[0] || 800)
     visible: true
 
     readonly property var args: Qt.application.arguments.slice(Qt.application.arguments.indexOf("--") + 1)
@@ -289,6 +289,7 @@ Window {
                 if (win.mode === "chat" || win.mode === "chatmd" || win.mode === "chatapply" || win.mode === "chatstateless" || win.mode === "chatprose" || win.mode === "chatbadjson" || win.mode === "chatreset" || win.mode === "chatstream" || win.mode === "chatdelta" || win.mode === "chatprovider" || win.mode === "chatapi" || win.mode === "chatlinks" || win.mode === "chatnames") chatTimer.start()
                 if (win.mode.indexOf("team") === 0) teamTimer.start()
             }
+            else if (win.mode === "home" || it.showSettings) {}
             else it.open("https://docs.fileverse.io/0x81fb962e2088De6925AffA4E068dd3FAF3EFE163/57#key=abc")
         })
     }
@@ -456,7 +457,7 @@ Window {
             }
             if (win.mode === "error") console.log("error shown:", view.item.error)
             if (win.mode === "edit") console.log("editor md chars:", view.item.draft ? view.item.draft.markdown.length : -1, "preview blocks:", view.item.blocks.length)
-            view.grabToImage(function (r) { r.saveToFile(win.args[win.args.length - 1]); console.log("SAVED"); Qt.exit(0) })
+            view.grabToImage(function (r) { r.saveToFile(win.args.filter(function (a) { return !/^--[wh]=/.test(a) }).slice(-1)[0]); console.log("SAVED"); Qt.exit(0) })
         }
     }
 }

@@ -1,5 +1,51 @@
 # What was tested, and how to repeat it
 
+## view 0.27.0: UI/UX review, step 1 (2026-12-17)
+
+The first of three steps on [the UI/UX review](reviews/ui-ux-2026-12-17.md) (Václav: all five of the
+minimal path; the view may require Basecamp 0.4.x).
+
+- **F9, words:**
+  - No fileverse_core / reflection_core / chat_module / files.pi5 / Kubo-style ids in errors,
+    hints or placeholders. Errors give the cause and one action.
+  - "Fileverse engine" replaces "Core 0.x"; "from a Fileverse portal" replaces the portal address
+    and file number; the link field says "Paste a Fileverse link".
+- **F4, controls:**
+  - LogosScrollView ×13, LogosScrollBar ×5.
+  - LogosTextArea for the gateways, backup, prompt, AI chat and team chat inputs. The two document
+    editors and the read-only text stay as they were.
+  - `Field` now takes Theme.controls.field. Basecamp 0.4.2's theme has only some of it (paddingX,
+    height); the rest falls back to the palette.
+  - 14 tooltips are LogosToolTip.
+  - The chat closes are LogosIconButton (close icon, Accessible.name).
+- **F2 + F6, buttons:**
+  - Primary buttons went from 40 to 20, at most one per screen or dialog:
+    - Present and the toggles (AI chat, Write with AI, Team chat) are Secondary;
+    - New document is Secondary while a document is open;
+    - the AI and review cards' Apply is Secondary.
+  - LogosSegmentedControl now does Paper, Networks, the IPFS node, file filters, Markdown/Rendered
+    and the prompt's answer mode.
+  - LogosSwitch now does "Keep published documents on the cache" and "The author may decide too".
+  - The review document's tabs are a LogosTabBar.
+- **F5:** Stop sharing and Keep on the public cache now ask first.
+
+The design-system master's LogosSegmentedControl elides the chosen (bold) label at its implicit
+width ("Baseca…", "Markdo…"). This also happens in a minimal file, so every use here gets
+`implicitWidth + 32`.
+
+Tests:
+- **Harness:** all modes render with no errors, with DS master (tools/qml-harness/run.sh now
+  defaults to it). The harness adds a QML stub for the C++ ItemSizing and takes `--w=` / `--h=`.
+  Apply and the proposal flow behave as in 0.26.1.
+- **Basecamp 0.4.2 (Xvfb):**
+  - Settings shows the segmented controls in full and the link field in the theme's colours.
+  - The editor has one Primary (Publish), with AI chat open.
+  - The close icon closes the chat (SVG icons don't render under this software renderer).
+  - Stop sharing asks first.
+  - No QML warnings from the view.
+- Screenshots: files.pi5 `projects/fileverse-ux/before-0.26.1/` and `after-0.27.0/`, each with
+  home, portal, doc, chat and settings at 1280/700/390, plus Basecamp shots.
+
 ## core 0.22.0 + view 0.26.0: team chat on Logos Chat (2026-12-17)
 
 A libchat group per shared Reflection draft ([TEAM-CHAT.md](TEAM-CHAT.md)), asked for by
