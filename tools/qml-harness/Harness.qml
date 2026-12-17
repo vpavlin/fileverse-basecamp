@@ -209,7 +209,9 @@ Window {
             if (cm === "get_messages") return { ok: true, value: [
                 { from_self: false, sender: win.teamPeer, content: "Should Storage be described as backups?", timestamp_ms: 1792700000000 },
                 { from_self: true, content: "Yes, and say the IPFS node is optional.", timestamp_ms: 1792700060000 },
-                { from_self: false, sender: win.teamPeer, content: "Agreed. Let's ask the AI for a proposal.", timestamp_ms: 1792700120000 } ].concat(win.teamSent.map(function (t) { return { from_self: true, content: t, timestamp_ms: 1792700200000 } })) }
+                { from_self: false, sender: win.teamPeer, content: "Agreed. Let's ask the AI for a proposal.", timestamp_ms: 1792700120000 } ].concat(mode === "teamprop" ? [
+                { from_self: false, sender: win.teamPeer, timestamp_ms: 1792700150000, message_id: "p1", content: "fileverse-proposal/v1\n" + JSON.stringify({ by: "Bob", text: "Two changes from the chat: Storage as backups, and a stronger opening.",
+                    edits: [ { find: "- Logos Storage", replace: "- Logos Storage (backups)", why: "Says what Storage is for." }, { find: "We go **self-sovereign**", replace: "We go fully **self-sovereign**", why: "Stronger opening." } ] }) } ] : []).concat(win.teamSent.map(function (t) { return { from_self: true, content: t, timestamp_ms: 1792700200000 } })) }
             if (cm === "list_group_members") return { ok: true, value: [ { address: win.teamMe, pending: false }, { address: win.teamPeer, pending: false } ] }
             if (cm === "add_group_members") { console.log("ADD_MEMBERS", JSON.stringify(ca)); return { ok: true, value: true } }
             if (cm === "create_group_conversation") { console.log("CREATE_GROUP", JSON.stringify(ca)); return { ok: true, value: "newconvo" } }
@@ -380,6 +382,7 @@ Window {
             var it = view.item
             console.log("TEAM mod=" + JSON.stringify(it.teamMod) + " convo=" + it.teamConvo + " msgs=" + it.teamMsgs.length + " members=" + it.teamMembers.length + " note=[" + it.teamNote + "] names=" + JSON.stringify(it.teamNames))
             if (win.mode === "team") { it.teamSend("Sending from the harness"); }
+            if (win.mode === "teamprop") { var pm = it.teamMsgs.filter(function (x) { return x.message_id === "p1" })[0]; it.teamApplyProposal(pm, -1); console.log("APPLIED", JSON.stringify(it.teamApplied)) }
             if (win.mode === "teamstuck") { var hh = {}; hh[win.teamPeer] = 2; it.teamHeal = hh; it.teamLastAdd = 0; teamTimer4.start() }
             if (win.mode === "teampropose") { it.teamPropose(); var ca = it.confirmAsk; it.confirmAsk = null; ca.run(); teamTimer3.start() }
         }

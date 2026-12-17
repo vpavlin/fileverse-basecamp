@@ -56,6 +56,16 @@ Team chat is optional, like AI Gateway:
   converge on it and get added; earlier messages stay in the old group in the Chat app. Fileverse
   can't remove a member (chat_module has no remove call), so a new group is the only way back.
 
+## Proposals in the chat
+
+"Draft a proposal from this chat" sends the chat and the document to the sender's AI, in their own AI
+chat, where they can refine it. **Post to team chat** then sends the edits to the group as one message:
+`fileverse-proposal/v1\n` + JSON `{ by, text, edits: [{ find, replace, why }] }`, at most 12 000 characters.
+Everyone sees it as a card with the edits, **Apply** per edit and **Apply all**. Applying changes the
+open shared draft, so the change reaches the others like typing. The chat is told
+"<name> applied n of m edits from <who>'s proposal." Which edits you applied is kept on this
+device only. In the transcript sent to an AI, a proposal is summarised, not pasted as JSON.
+
 ## What leaves the device
 
 - Your chat address, to the editors of the note (in presence).

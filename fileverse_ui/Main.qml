@@ -1570,21 +1570,65 @@ Item {
     // "Draft a proposal from this chat": the chat and the document go to the AI chat (AI Gateway),
     // whose edits are the proposal cards. The chat is told first: others' words go to your AI.
     function teamTranscript() {
-        var lines = root.teamMsgs.slice(-80).map(function (m) { return (m.from_self ? "me" : root.teamName(m.sender)) + ": " + m.content })
+        var lines = root.teamMsgs.slice(-80).map(function (m) {
+            var p = root.teamProposal(m.content), who = m.from_self ? "me" : root.teamName(m.sender)
+            return who + ": " + (p ? "[posted an AI proposal with " + p.edits.length + " edit(s)] " + p.text : m.content)
+        })
         var t = lines.join("\n")
         return t.length > 12000 ? "…\n" + t.substring(t.length - 12000) : t
     }
     function teamPropose() {
         if (!root.teamMsgs.length) return
         root.confirm("Send this chat to your AI?",
-                     "The last messages of everyone in this chat go to the AI you pick in AI Gateway, with the document. The chat is told: “" + root.teamSelfName() + " sent this chat to AI for a proposal.”",
+                     "The last messages of everyone in this chat go to the AI you pick in AI Gateway, with the document. The chat is told. The proposal opens in your AI chat; post it to the team chat from there, and anyone can apply it.",
                      "Send to AI", function () {
-            if (root.teamConvo) root.chatm("send_message", [root.teamConvo, "📎 " + root.teamSelfName() + " sent this chat to AI for a proposal."], function () {})
+            if (root.teamConvo) root.chatm("send_message", [root.teamConvo, root.teamSelfName() + " sent this chat to AI for a proposal. It comes back here to apply once they post it."], function () {})
             var ask = "Our team discussed this document in a group chat. Draft a proposal from the discussion: propose concrete edits to the document that carry out what the chat agreed on or asked for, and say briefly what you left out and why.\n\nThe chat (oldest first):\n" + root.teamTranscript()
             root.teamOpen = false
             if (!root.chatOpen) root.chatToggle()
             root.chatSend(ask)
         })
+    }
+    // A proposal posted to the team chat: a message "fileverse-proposal/v1\n" + JSON
+    // { by, text, edits: [{ find, replace, why }] }. Anyone in the chat can apply it.
+    readonly property string teamPropTag: "fileverse-proposal/v1\n"
+    property var teamApplied: ({})           // message key -> [state per edit], this device only
+    function teamProposal(content) {
+        content = String(content || "")
+        if (content.indexOf(root.teamPropTag) !== 0) return null
+        var o = root.j(content.substring(root.teamPropTag.length))
+        if (!o || !Array.isArray(o.edits)) return null
+        var edits = o.edits.filter(function (e) { return e && typeof e.find === "string" && typeof e.replace === "string" })
+        return { by: String(o.by || ""), text: String(o.text || ""), edits: edits }
+    }
+    function teamMsgKey(m) { return String(m.message_id || "") + "|" + (m.from_self ? "me" : String(m.sender || "")) + "|" + String(m.timestamp_ms || "") }
+    function teamPostProposal(mi) {
+        var m = root.chatMsgs[mi]
+        if (!m || !root.teamConvo) return
+        var edits = (m.edits || []).filter(function (e) { return e.state !== "dismissed" }).map(function (e) { return { find: e.find, replace: e.replace, why: e.why || "" } })
+        if (!edits.length) { root.say("No edits left to post"); return }
+        var body = root.teamPropTag + JSON.stringify({ by: root.teamSelfName(), text: String(m.text || "").substring(0, 1500), edits: edits })
+        if (body.length > 12000) { root.say("This proposal is too long for the team chat. Ask the AI for fewer or shorter edits."); return }
+        root.chatm("send_message", [root.teamConvo, body], function (r) {
+            if (!r.ok) { root.say("Not posted: " + r.error); return }
+            var msgs = root.chatMsgs.slice(); msgs[mi] = Object.assign({}, msgs[mi], { posted: true }); root.chatMsgs = msgs; root.chatSave()
+            root.say("Posted to the team chat: anyone there can apply it")
+        })
+    }
+    // Apply edit ei of a team proposal (ei < 0: every edit not applied yet), then tell the chat.
+    function teamApplyProposal(m, ei) {
+        var p = root.teamProposal(m.content); if (!p) return
+        var key = root.teamMsgKey(m), states = (root.teamApplied[key] || p.edits.map(function () { return "new" })).slice(), n = 0
+        for (var i = 0; i < p.edits.length; i++) {
+            if ((ei >= 0 && i !== ei) || states[i] === "applied") continue
+            states[i] = root.applyEdit(p.edits[i])
+            if (states[i] === "applied") n++
+        }
+        var t = Object.assign({}, root.teamApplied); t[key] = states; root.teamApplied = t
+        if (!n) { root.say("Nothing applied: the text these edits change isn't in the document as it is now"); return }
+        root.say("Applied " + n + " edit" + (n > 1 ? "s" : "") + ". Undo (Ctrl+Z) takes them out one by one.")
+        var who = m.from_self ? "my" : (p.by || root.teamName(m.sender)) + "'s"
+        if (root.teamConvo) root.chatm("send_message", [root.teamConvo, root.teamSelfName() + " applied " + n + " of " + p.edits.length + " edit" + (p.edits.length > 1 ? "s" : "") + " from " + who + " proposal."], function () {})
     }
     function teamSelfName() { return (root.snap && root.snap.prefs && root.snap.prefs.fvdocName) || "An editor" }
 
@@ -2633,11 +2677,17 @@ Item {
     // Apply edit `ei` of message `mi`: one undo step, saved and (when shared) sent like typing.
     function chatApply(mi, ei) {
         var m = root.chatMsgs[mi]; if (!m || !m.edits || !m.edits[ei]) return false
-        var e = m.edits[ei]
+        var r = root.applyEdit(m.edits[ei])
+        root.chatSetEdit(mi, ei, r)
+        return r === "applied"
+    }
+    // Apply one { find, replace } to the open draft: one undo step, saved and (when shared) sent
+    // like typing. Returns "applied", "missing" or "ambiguous".
+    function applyEdit(e) {
         var md = root.editorMarkdown()
         var hit = root.chatFind(md, e.find)
         // the title line the AI saw is the draft's title, not part of its text
-        if (hit.at < 0) { root.chatSetEdit(mi, ei, hit.ambiguous ? "ambiguous" : "missing"); return false }
+        if (hit.at < 0) return hit.ambiguous ? "ambiguous" : "missing"
         var next = md.substring(0, hit.at) + e.replace + md.substring(hit.at + hit.len)
         root.commitStep()
         if (root.visualEdit) {
@@ -2655,8 +2705,7 @@ Item {
             root.editorChanged()
             root.commitStep()
         }
-        root.chatSetEdit(mi, ei, "applied")
-        return true
+        return "applied"
     }
     function chatApplyAll(mi) {
         var m = root.chatMsgs[mi], n = 0
@@ -4224,7 +4273,6 @@ Item {
                             visible: root.teamOn && root.teamMod.inited
                             text: (root.teamConvo ? root.teamMembers.filter(function (m) { return !m.pending }).length + " in this chat" : root.teamHistory ? "This chat is from before a restart: readable until an editor adds you back" : "No chat yet")
                                   + (root.teamMembers.some(function (m) { return m.pending }) ? " · joining: " + root.teamMembers.filter(function (m) { return m.pending }).map(function (m) { return root.teamName(m.address) }).join(", ") : "")
-                                  + (root.teamMod.state && root.teamMod.state !== "online" && Date.now() - root.teamOnlineAt > 60000 ? " · Logos Delivery: " + root.teamMod.state : "")
                         }
                         Hint {
                             visible: root.teamOn && root.teamMod.inited && root.teamConvo !== ""
@@ -4246,6 +4294,8 @@ Item {
                             delegate: Item {
                                 id: teamMsg
                                 required property var modelData
+                                readonly property var prop: root.teamProposal(modelData.content)
+                                readonly property var states: prop ? (root.teamApplied[root.teamMsgKey(modelData)] || []) : []
                                 width: teamList.width
                                 implicitHeight: teamBubble.height + teamWho.height + 2
                                 LogosText {
@@ -4260,19 +4310,72 @@ Item {
                                     anchors.top: teamWho.bottom; anchors.topMargin: 2
                                     anchors.left: teamMsg.modelData.from_self ? undefined : parent.left
                                     anchors.right: teamMsg.modelData.from_self ? parent.right : undefined
-                                    width: Math.min(teamList.width * 0.85, teamText.implicitWidth + 20)
-                                    height: teamText.implicitHeight + 12
+                                    width: teamMsg.prop ? teamList.width * 0.92 : Math.min(teamList.width * 0.85, teamText.implicitWidth + 20)
+                                    height: teamMsg.prop ? propCol.implicitHeight + 16 : teamText.implicitHeight + 12
                                     radius: 10
                                     color: teamMsg.modelData.from_self ? Qt.rgba(Theme.palette.primary.r, Theme.palette.primary.g, Theme.palette.primary.b, 0.22) : Theme.palette.backgroundInset
                                     TextEdit {
                                         id: teamText
+                                        visible: !teamMsg.prop
                                         x: 10; y: 6
                                         width: Math.min(teamList.width * 0.85 - 20, implicitWidth)
                                         readOnly: true; selectByMouse: true; wrapMode: TextEdit.Wrap
                                         textFormat: TextEdit.PlainText
                                         font.pixelSize: 13; font.family: Theme.typography.publicSans
                                         color: Theme.palette.text
-                                        text: teamMsg.modelData.content
+                                        text: teamMsg.prop ? "" : teamMsg.modelData.content
+                                    }
+                                    Column {
+                                        id: propCol
+                                        visible: !!teamMsg.prop
+                                        x: 10; y: 8; width: parent.width - 20
+                                        spacing: 6
+                                        LogosText {
+                                            width: parent.width; wrapMode: Text.Wrap; textFormat: Text.PlainText
+                                            font.pixelSize: 12; font.weight: Theme.typography.weightMedium
+                                            text: teamMsg.prop ? "AI proposal from " + (teamMsg.modelData.from_self ? "you" : (teamMsg.prop.by || root.teamName(teamMsg.modelData.sender))) + ": " + teamMsg.prop.edits.length + " edit" + (teamMsg.prop.edits.length > 1 ? "s" : "") : ""
+                                        }
+                                        LogosText {
+                                            visible: text !== ""
+                                            width: parent.width; wrapMode: Text.Wrap; textFormat: Text.PlainText; font.pixelSize: 13
+                                            text: teamMsg.prop ? teamMsg.prop.text : ""
+                                        }
+                                        Repeater {
+                                            model: teamMsg.prop ? teamMsg.prop.edits : []
+                                            Rectangle {
+                                                id: propEdit
+                                                required property var modelData
+                                                required property int index
+                                                readonly property string st: teamMsg.states[index] || "new"
+                                                width: propCol.width
+                                                height: propEditCol.implicitHeight + 12
+                                                radius: 8
+                                                color: Theme.palette.background
+                                                border.color: st === "applied" ? Theme.palette.success : Theme.palette.borderSubtle
+                                                Column {
+                                                    id: propEditCol
+                                                    x: 8; y: 6; width: parent.width - 16
+                                                    spacing: 3
+                                                    LogosText { width: parent.width; wrapMode: Text.Wrap; textFormat: Text.PlainText; font.pixelSize: 12; font.strikeout: true; color: Theme.palette.textSecondary; maximumLineCount: 6; elide: Text.ElideRight; text: propEdit.modelData.find }
+                                                    LogosText { width: parent.width; wrapMode: Text.Wrap; textFormat: Text.PlainText; font.pixelSize: 12; maximumLineCount: 12; elide: Text.ElideRight; text: propEdit.modelData.replace }
+                                                    LogosText { visible: !!propEdit.modelData.why; width: parent.width; wrapMode: Text.Wrap; textFormat: Text.PlainText; font.pixelSize: 11; font.italic: true; color: Theme.palette.textTertiary; text: propEdit.modelData.why || "" }
+                                                    LogosButton { visible: propEdit.st !== "applied"; compact: true; text: "Apply"; onClicked: root.teamApplyProposal(teamMsg.modelData, propEdit.index) }
+                                                    LogosText {
+                                                        visible: propEdit.st !== "new"
+                                                        width: parent.width; wrapMode: Text.Wrap; textFormat: Text.PlainText; font.pixelSize: 11
+                                                        color: propEdit.st === "applied" ? Theme.palette.textTertiary : Theme.palette.warning
+                                                        text: propEdit.st === "applied" ? "Applied here (Ctrl+Z undoes it)"
+                                                            : propEdit.st === "ambiguous" ? "This text is in the document more than once: apply it by hand."
+                                                            : "This text isn't in the document as it is now (maybe already changed)."
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        LogosButton {
+                                            visible: !!teamMsg.prop && teamMsg.prop.edits.length > 1 && teamMsg.states.filter(function (x) { return x === "applied" }).length < teamMsg.prop.edits.length
+                                            compact: true; text: "Apply all"
+                                            onClicked: root.teamApplyProposal(teamMsg.modelData, -1)
+                                        }
                                     }
                                 }
                             }
@@ -4483,10 +4586,21 @@ Item {
                                         }
                                     }
                                 }
-                                LogosButton {
-                                    visible: msgItem.modelData.role === "assistant" && (msgItem.modelData.edits || []).filter(function (e) { return e.state === "new" }).length > 1
-                                    compact: true; text: "Apply all"
-                                    onClicked: root.chatApplyAll(msgItem.index)
+                                Row {
+                                    spacing: 6
+                                    LogosButton {
+                                        visible: msgItem.modelData.role === "assistant" && (msgItem.modelData.edits || []).filter(function (e) { return e.state === "new" }).length > 1
+                                        compact: true; text: "Apply all"
+                                        onClicked: root.chatApplyAll(msgItem.index)
+                                    }
+                                    LogosButton {
+                                        visible: msgItem.modelData.role === "assistant" && (msgItem.modelData.edits || []).length > 0 && root.teamConvo !== "" && root.teamActive
+                                        compact: true; text: msgItem.modelData.posted ? "Posted to team chat" : "Post to team chat"
+                                        enabled: !msgItem.modelData.posted
+                                        onClicked: root.teamPostProposal(msgItem.index)
+                                        HoverHandler { id: postHover }
+                                        Tip { visible: postHover.hovered; text: "Sends these edits to the document's team chat as a proposal anyone there can apply." }
+                                    }
                                 }
                             }
                         }

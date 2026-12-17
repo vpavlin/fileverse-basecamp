@@ -1,5 +1,11 @@
 # What was tested, and how to repeat it
 
+## view 0.27.4: AI proposals as team chat cards (2026-12-17)
+
+- From the live test (Václav): a proposal opened in the sender's private AI chat, so the team couldn't see it before it was applied. Now **Post to team chat** on an AI reply with edits posts it as a proposal card anyone in the chat can apply. Applying tells the chat. See docs/TEAM-CHAT.md.
+- jimmy, (a) on 0.27.2: one group, messages both ways, no Revoked lines. The header showed "Logos Delivery: offline" while traffic flowed, because chat_module's delivery_state flaps every ~100 ms. The header no longer shows the delivery state.
+- Harness: new mode teamprop. Bob's 2-edit proposal renders as a card; Apply all applies both and sends "Václav applied 2 of 2 edits from Bob's proposal." The "Could not convert the editor's text" banner there is harness-only: `rich_md` isn't mocked and a shared draft's apply calls it.
+
 ## core 0.22.3 + view 0.27.3: names, the history note, stale "joining" (2026-12-17)
 
 Live test, round 2 (jimmy):
