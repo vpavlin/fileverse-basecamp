@@ -1827,7 +1827,7 @@ impl FileverseCoreModule for FileverseCoreModuleImpl {
     }
 
     fn reflection_call(&self, method: String, args_json: String) -> String {
-        const ALLOWED: &[&str] = &["state", "create_document", "join_document", "set_text", "set_cursor", "settings", "set_settings"];
+        const ALLOWED: &[&str] = &["state", "create_document", "join_document", "set_text", "set_cursor", "settings", "set_settings", "set_chat_address"];
         if !ALLOWED.contains(&method.as_str()) {
             return err(format!("not a reflection_core call Fileverse makes: {method}"));
         }

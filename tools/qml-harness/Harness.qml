@@ -182,8 +182,8 @@ Window {
         if (method === "reflection_call") {
             var rm = args[0], ra = JSON.parse(args[1] || "[]")
             var cur = { id: "ab".repeat(32), name: "Logos plan", text: win.draft().markdown, version: 3, online: ["b0b", "a11"],
-                        chat: mode.indexOf("team") === 0 ? { b0b: JSON.stringify({ addr: win.teamPeer, convo: mode === "teamnew" ? "" : "c0ffee", live: mode !== "teamnew" }),
-                                                             a11: { addr: "33".repeat(32), convo: "", live: false } } : undefined,
+                        chatAddresses: mode.indexOf("team") === 0 ? { b0b: JSON.stringify({ addr: win.teamPeer, convo: mode === "teamnew" ? "" : "c0ffee", live: mode !== "teamnew" }),
+                                                             a11: JSON.stringify({ addr: "33".repeat(32), convo: "", live: false }) } : undefined,
                         cursors: [ { author: "b0b", pos: 12, anchor: 12 }, { author: "a11", pos: 60, anchor: 60 } ],
                         delivery: { unpublished: false, catchingUp: false, loroPending: mode === "sharedcatchup", waiting: 0, peersMissingOurs: [] } }
             var st = { ok: true, me: "me", transport: { status: "Logos: Connected" }, syncMode: "logos",

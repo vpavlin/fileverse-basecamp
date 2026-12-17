@@ -1337,15 +1337,17 @@ Item {
     property string teamDraftId: ""
     property int teamUnread: 0
     property int teamSeen: 0
+    property double teamOnlineAt: 0          // delivery_state flaps online/offline every few seconds (chat_module 0.4.1)
+    property bool teamCreating: false
     property string teamLinked: ""           // the convo last stored on the draft (chat_link)
     property string teamMade: ""             // a group made here that list_conversations may not show yet
     readonly property string teamTag: root.noteId ? "fileverse:" + Qt.md5("fileverse-chat/v1|" + root.noteId).substring(0, 16) : ""
     readonly property bool teamActive: root.teamOn && root.isShared && root.viaReflection && root.mode === "edit"
     function chatm(method, args, cb) { root.core("chat_call", [method, JSON.stringify(args || [])], function (raw) { if (cb) cb(root.j(raw) || { ok: false, error: "no answer from the core" }) }) }
-    // What a peer's presence says about chat: { addr, convo, live } per online editor. The
-    // field comes from reflection_core (chat address in presence); see teamAdvertise.
+    // What a peer's presence says about chat: { addr, convo, live } per online editor, from
+    // reflection_core's chatAddresses (0.7.0); see teamAdvertise.
     function teamPresenceOf(c) {
-        var out = {}, m = (c && (c.chat || c.chatAddresses || c.presenceExtra)) || {}
+        var out = {}, m = (c && c.chatAddresses) || {}      // reflection_core >= 0.7.0: author -> the string we set
         Object.keys(m).forEach(function (author) {
             var v = m[author], o = null
             if (typeof v === "string") { try { o = JSON.parse(v) } catch (e) { o = { addr: v } } } else o = v
@@ -1401,7 +1403,8 @@ Item {
         root.teamTicking = true
         var done = function () { root.teamTicking = false }
         if (!root.teamMod.inited) {
-            root.chatm("init", [{}], function (r) {
+            var pre = root.snap && root.snap.prefs && root.snap.prefs.teamPreset   // testing only: e.g. "logos.dev"
+            root.chatm("init", [pre ? { delivery_preset: String(pre) } : {}], function (r) {
                 if (!r.ok) {
                     var e = String(r.error || "")
                     root.teamMod = { checked: true, available: !/not installed|not answering|could not reach/.test(e), inited: false, state: "", address: "", error: e }
@@ -1415,13 +1418,21 @@ Item {
             return
         }
         root.chatm("status", [], function (st) {
-            if (st.ok && st.value) { var m = Object.assign({}, root.teamMod); m.state = String(st.value.delivery_state || ""); root.teamMod = m }
+            if (st.ok && st.value) {
+                var m = Object.assign({}, root.teamMod); m.state = String(st.value.delivery_state || "")
+                if (m.state === "online" || !root.teamOnlineAt) root.teamOnlineAt = Date.now()
+                root.teamMod = m
+            }
             root.chatm("list_conversations", [], function (lc) {
                 var convos = lc.ok && Array.isArray(lc.value) ? lc.value : []
                 var mine = convos.filter(function (c) { return c.kind === "group" && c.description === root.teamTag })
                 var linked = root.teamLinked || (root.draft.chat && root.draft.chat.convo ? String(root.draft.chat.convo) : "")
                 var live = mine.filter(function (c) { return !c.history_only })
-                live.sort(function (a, b) { return (b.convo_id === linked) - (a.convo_id === linked) || (b.last_activity_ms || 0) - (a.last_activity_ms || 0) })
+                // two editors may each have made a group before seeing the other: converge on the
+                // group of the lowest address that advertises one, once we are in it
+                var canon = "", canonAddr = root.teamMod.address
+                root.teamOnlinePeers().forEach(function (p) { if (p.live && p.convo && p.addr < canonAddr) { canonAddr = p.addr; canon = p.convo } })
+                live.sort(function (a, b) { return (b.convo_id === canon) - (a.convo_id === canon) || (b.convo_id === linked) - (a.convo_id === linked) || (b.last_activity_ms || 0) - (a.last_activity_ms || 0) })
                 var hist = mine.filter(function (c) { return c.history_only })
                 hist.sort(function (a, b) { return (b.last_activity_ms || 0) - (a.last_activity_ms || 0) })
                 root.teamConvo = live.length ? live[0].convo_id : root.teamMade
@@ -1429,7 +1440,8 @@ Item {
                 if (root.teamConvo && root.teamConvo !== linked) { root.teamLinked = root.teamConvo; root.core("chat_link", [root.draft.id, root.teamConvo], function () {}) }
                 root.teamAdvertise()
                 var shown = root.teamConvo || root.teamHistory
-                if (!shown) { root.teamMsgs = []; root.teamMembers = []; root.teamMaybeCreate(); return done() }
+                if (!root.teamConvo) root.teamMaybeCreate()        // none live: wait to be added, or start one
+                if (!shown) { root.teamMsgs = []; root.teamMembers = []; return done() }
                 root.chatm("get_messages", [shown], function (gm) {
                     if (gm.ok && Array.isArray(gm.value)) {
                         var msgs = gm.value
@@ -1465,8 +1477,11 @@ Item {
         if (Date.now() - root.teamSince < 15000) { root.teamNote = "Looking for this document's chat…"; return }
         var lowest = peers.map(function (p) { return p.addr }).concat([root.teamMod.address]).sort()[0]
         if (lowest !== root.teamMod.address) { root.teamNote = "Waiting for another editor to start the chat…"; return }
+        if (root.teamCreating) return
+        root.teamCreating = true
         var title = (root.draft && root.draft.title) || "Fileverse document"
         root.chatm("create_group_conversation", [title.substring(0, 64), root.teamTag], function (r) {
+            root.teamCreating = false
             if (!r.ok) { root.teamNote = "Could not start the chat: " + r.error; return }
             root.teamConvo = String(r.value || ""); root.teamMade = root.teamConvo; root.teamLinked = root.teamConvo
             root.core("chat_link", [root.draft.id, root.teamConvo], function () {})
@@ -4153,7 +4168,7 @@ Item {
                             visible: root.teamOn && root.teamMod.inited
                             text: (root.teamConvo ? root.teamMembers.filter(function (m) { return !m.pending }).length + " in this chat" : root.teamHistory ? "This chat is from before a restart: readable until an editor adds you back" : "No chat yet")
                                   + (root.teamMembers.some(function (m) { return m.pending }) ? " · " + root.teamMembers.filter(function (m) { return m.pending }).length + " joining" : "")
-                                  + (root.teamMod.state && root.teamMod.state !== "online" ? " · Logos Delivery: " + root.teamMod.state : "")
+                                  + (root.teamMod.state && root.teamMod.state !== "online" && Date.now() - root.teamOnlineAt > 60000 ? " · Logos Delivery: " + root.teamMod.state : "")
                         }
                         ListView {
                             id: teamList

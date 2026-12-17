@@ -1,5 +1,87 @@
 # What was tested, and how to repeat it
 
+## core 0.22.0 + view 0.26.0: team chat on Logos Chat (2026-12-17)
+
+A libchat group per shared Reflection draft ([TEAM-CHAT.md](TEAM-CHAT.md)), asked for by
+jimmy-crib/vpavlin as a real-app test of chat_module 0.4.1. Needs reflection_core 0.7.0 (the chat
+address in presence, `set_chat_address` / `current.chatAddresses`).
+
+- **Harness:**
+  - `team`: group found by tag, names from the registry, a missing editor added, a send;
+  - `teamnew`: the lowest address creates the group after 15 s, then adds both peers;
+  - `teamnone`: install hint, no input;
+  - `teamoff`: the turn-on explainer;
+  - `teampropose`: the confirm, the "📎 … sent this chat to AI" note to the group, and the AI
+    chat answering with two applicable cards.
+- **logosctl** (chat-a: chat_module 0.4.1 + delivery 0.4.2 + libp2p 1.1.2 + core 0.22.0):
+  - `chat_call` reaches chat_module over IPC (get_address, status, list_conversations,
+    get_display_name), and refuses calls outside the list (`delete_conversation`).
+  - In a session without chat_module: "chat_module is not installed or not answering
+    (… object_unavailable …)", which the panel turns into the install hint.
+- **Restart heal (two logosctl nodes, logos.dev):**
+  - B restarted, and its copy of the group became `history_only`. Sending fails with
+    "conversation is from a previous session and kept for its history only".
+  - A re-added B with `add_group_members`. It was accepted, and B showed `pending:true` on A's
+    roster again.
+  - About 2 min later B's group was live again with the **same** convo id and its old history.
+    Messages then flowed both ways.
+- **Two Basecamp 0.4.2 GUIs on one host** (Xvfb :77/:78; reflection_core 0.7.0 built from
+  563860f; Reflection over p2panda):
+  - The note synced ("2 here").
+  - Presence carried the chat addresses: A saw B advertise its live group and waited
+    ("Joining the chat…"). B, the lowest address, made a new group and added A
+    ("1 in this chat · 1 joining").
+  - Messages could not leave: loam_core creates the shared Delivery node at startup, before
+    chat_module asks. chat_module then joins it ("delivery_module already has a node this module did
+    not create from preset logos.dev; joining it with the settings it was created with"). That
+    network has no peers in this sandbox, so `send failed: node has no connected peer`.
+  - Two people on real machines are the next test.
+- **Fixed on the way:**
+  - With only an old `history_only` group, nobody started a new one.
+  - Two groups made at once now converge on the group of the lowest address.
+  - `chat_link` was re-sent every tick.
+  - "offline" now shows only after 60 s, because delivery_state flaps.
+
+### Logos Chat (chat_module 0.4.1, delivery_module 0.4.2, libp2p_module 1.1.2) findings
+
+1. **delivery_state flaps.** `status().delivery_state` and the "delivery is online/offline"
+   log alternate every few seconds while group messages flow (logos.dev, two nodes). It also said
+   "online" with zero connected peers (logos.test in the sandbox, followed by "no connected
+   peer").
+2. **delivery_module 0.4.2 declares libp2p_module optional**, but logos.dev fails without it
+   ("libp2p backend unavailable … runs kademlia on it").
+3. **`delivered` stays false** on new group messages for a while after the peer has them.
+   Older ones turn true later.
+4. **A re-add of an existing member is accepted.** It puts them back to `pending` for about
+   2 min and heals their `history_only` copy, keeping the convo id and history. This works well as
+   the restart heal, but it isn't documented.
+5. **The shared Delivery node ignores the second asker's preset.** It isn't an error, only a
+   warning in the log. An app can't tell which network chat is on, except from `status()`, which
+   doesn't say.
+6. **`send_message` returns `value: null`**, not a message id.
+7. **Packaging:**
+   - rln_lez_module 6.3.2 has no darwin-arm64 variant.
+   - chat_module's release sidecar says `windows-amd64` while its manifest says `windows-x86_64`.
+
+Doc errors (jimmy-crib's list, checked against docs.logos.co and the module at v0.4.1):
+1. "no central server" on the 1:1 page, while init needs the contact registry: **confirmed**.
+2. When a 1:1 conversation appears for the recipient: the 1:1 page says on the first message, the
+   tutorial on the invite. **Tested:** B listed the direct conversation, with 0 messages, within
+   24 s of A's `create_conversation` and before any message. The tutorial is right; the 1:1 page
+   is wrong.
+3. The group page's troubleshooting copies the 1:1 "sent once … lost" text: **confirmed** (the
+   same page's intro says groups resend).
+4. Install path differs: Discover Applications (1:1 page) vs Package Manager (group page), both
+   for Basecamp 0.4.0: **confirmed**.
+5. "de-MLS": **partly**. The group page doesn't say it, but /messaging and
+   /get-started/what-is-logos do, while chat_module makes GroupV3 groups.
+6. No Rust `logos-chat` SDK docs: **partly**. Nothing on docs.logos.co; the repo README has a short
+   "use it as a library" section.
+
+Also:
+- All four pages say "accurate for Testnet v0.4.0", while the tutorial pins chat_module v0.4.1.
+- The docs link logos-co repos, while logos-chat lives at logos-messaging/logos-chat.
+
 ## view 0.25.4: edit blocks in other shapes (2026-12-16)
 
 vpavlin (screenshot, Claude Sonnet 5.5 through Routstr): the AI's answer showed
