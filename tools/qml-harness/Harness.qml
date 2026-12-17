@@ -184,7 +184,7 @@ Window {
         if (method === "reflection_call") {
             var rm = args[0], ra = JSON.parse(args[1] || "[]")
             var cur = { id: "ab".repeat(32), name: "Logos plan", text: win.draft().markdown, version: 3, online: ["b0b", "a11"],
-                        chatAddresses: mode.indexOf("team") === 0 ? { b0b: JSON.stringify({ addr: win.teamPeer, convo: mode === "teamnew" ? "" : mode === "teamstuck" ? "theirs1" : "c0ffee", live: mode !== "teamnew" }),
+                        chatAddresses: mode.indexOf("team") === 0 ? { b0b: JSON.stringify({ addr: win.teamPeer, convo: mode === "teamnew" ? "" : mode === "teamstuck" || mode === "teampersist" ? "theirs1" : "c0ffee", live: mode !== "teamnew" }),
                                                              a11: JSON.stringify({ addr: "33".repeat(32), convo: "", live: false }) } : undefined,
                         cursors: [ { author: "b0b", pos: 12, anchor: 12 }, { author: "a11", pos: 60, anchor: 60 } ],
                         delivery: { unpublished: false, catchingUp: false, loroPending: mode === "sharedcatchup", waiting: 0, peersMissingOurs: [] } }
@@ -200,7 +200,7 @@ Window {
         if (method === "chat_call") {
             var cm = args[0], ca = JSON.parse(args[1] || "[]")
             if (mode === "teamnone") return { ok: false, error: "chat_module is not installed" }
-            if (cm === "init") return { ok: true, value: true }
+            if (cm === "init") return { ok: true, value: true, module: mode === "teampersist" ? "chat_module_persist" : "chat_module" }
             if (cm === "get_address") return { ok: true, value: win.teamMe }
             if (cm === "set_display_name") { console.log("SET_NAME", JSON.stringify(ca)); return { ok: true, value: true } }
             if (cm === "status") return { ok: true, value: { delivery_state: "online" } }
@@ -383,7 +383,7 @@ Window {
             console.log("TEAM mod=" + JSON.stringify(it.teamMod) + " convo=" + it.teamConvo + " msgs=" + it.teamMsgs.length + " members=" + it.teamMembers.length + " note=[" + it.teamNote + "] names=" + JSON.stringify(it.teamNames))
             if (win.mode === "team") { it.teamSend("Sending from the harness"); }
             if (win.mode === "teamprop") { var pm = it.teamMsgs.filter(function (x) { return x.message_id === "p1" })[0]; it.teamApplyProposal(pm, -1); console.log("APPLIED", JSON.stringify(it.teamApplied)) }
-            if (win.mode === "teamstuck") { var hh = {}; hh[win.teamPeer] = 2; it.teamHeal = hh; it.teamLastAdd = 0; teamTimer4.start() }
+            if (win.mode === "teamstuck" || win.mode === "teampersist") { var hh = {}; hh[win.teamPeer] = 2; it.teamHeal = hh; it.teamLastAdd = 0; teamTimer4.start() }
             if (win.mode === "teampropose") { it.teamPropose(); var ca = it.confirmAsk; it.confirmAsk = null; ca.run(); teamTimer3.start() }
         }
     }

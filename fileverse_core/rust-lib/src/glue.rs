@@ -454,6 +454,21 @@ fn delivery_ok(r: Result<Value, logos_rust_sdk::LogosError>) -> Result<Value, St
     if v.is_null() { Err("no answer".into()) } else { Ok(v) }
 }
 
+/// Which Logos Chat module to call: `chat_module_persist` (a test build of chat_module with
+/// libchat persistence, same API, renamed so Basecamp accepts it unsigned) when it is installed
+/// and answers, otherwise `chat_module`. Decided on first use, logged, kept for the session.
+fn chat_module_name() -> &'static str {
+    static PICK: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+    PICK.get_or_init(|| {
+        let probe = logos_rust_sdk::LogosModuleSDK::new()
+            .plugin("chat_module_persist")
+            .call_json_with_timeout("health", &json!([]), Duration::from_secs(8));
+        let name = if probe.is_ok() { "chat_module_persist" } else { "chat_module" };
+        eprintln!("fileverse_core: team chat uses {name}{}", if probe.is_ok() { "" } else { " (chat_module_persist not installed or not answering)" });
+        name
+    })
+}
+
 /// A chat_module answer: `{ success, value, error }` for `result` methods, the value itself
 /// for reads. Only JSON objects and arrays arrive as text to parse: a bare string (an address,
 /// a conversation id) stays a string even when it looks like a number.
@@ -1872,21 +1887,22 @@ impl FileverseCoreModule for FileverseCoreModuleImpl {
         let (tx, rx) = std::sync::mpsc::channel();
         let m = method.clone();
         let spawned = std::thread::Builder::new().name("fileverse-chat".into()).spawn(move || {
+            let name = chat_module_name();
             let r = logos_rust_sdk::LogosModuleSDK::new()
-                .plugin("chat_module")
+                .plugin(name)
                 .call_json_with_timeout(&m, &args, Duration::from_secs(20));
-            let _ = tx.send(r);
+            let _ = tx.send((name, r));
         });
         if spawned.is_err() {
             return err("could not reach chat_module");
         }
-        match rx.recv_timeout(Duration::from_secs(22)) {
+        match rx.recv_timeout(Duration::from_secs(30)) {
             // `result` methods answer { success, value, error }; reads answer the value itself
-            Ok(Ok(v)) => match chat_result(v) {
-                Ok(v) => json!({ "ok": true, "value": v }).to_string(),
+            Ok((name, Ok(v))) => match chat_result(v) {
+                Ok(v) => json!({ "ok": true, "value": v, "module": name }).to_string(),
                 Err(e) => err(e),
             },
-            Ok(Err(e)) => err(format!("chat_module is not installed or not answering ({e:?})")),
+            Ok((name, Err(e))) => err(format!("{name} is not installed or not answering ({e:?})")),
             Err(_) => err("chat_module did not answer in time"),
         }
     }

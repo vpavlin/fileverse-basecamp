@@ -1,5 +1,16 @@
 # What was tested, and how to repeat it
 
+## core 0.22.4 + view 0.27.6: chat_module_persist test hook (2026-12-17)
+
+- For jimmy's persistence round, chat_module_persist is chat_module 0.4.1 built on logos-chat #398→#405→#409 (5ad6e7b) with LIBCHAT_PERSISTENCE_ENABLED=true. It is renamed so Basecamp accepts it unsigned. Test package 0.4.2-dev.1; source vpavlin/logos-chat-module, branch test/chat-module-persist.
+- The core probes chat_module_persist (`health`, 8 s) on the first chat call. It uses it if it answers, else chat_module. The choice is kept for the session and logged ("fileverse_core: team chat uses …"). Every answer carries `module`, and the view logs "fileverse team chat: using …".
+- Declared as an optional dependency (>=0.4.2-dev.1) with a vendored contract, contracts/chat_module_persist.lidl. Its record types carry a P prefix because the generated C++ helpers (`recFromWire_<Type>`) of two contracts with the same type names collide.
+- With the persist module, the panel header says "Chat Module (persistence test)", and the new-group fallback for a member who doesn't come back is off. Re-adds still happen every 150 s, which #398 is meant to accept.
+- Checked:
+  - harness modes teampersist (no new group, re-adds), teamstuck (new group) and team;
+  - Basecamp 0.4.2 without the persist module: falls back to chat_module and logs it.
+- Not yet checked: with the persist module installed.
+
 ## Team chat live test: where it ended (2026-12-17)
 
 Václav's Basecamp and a Basecamp 0.4.2 test instance on Atlas (jimmy), logos.test, fileverse core 0.22.3 / view 0.27.5, reflection_core 0.7.1:

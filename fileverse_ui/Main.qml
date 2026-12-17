@@ -1356,6 +1356,9 @@ Item {
     readonly property string teamTag: root.noteId ? "fileverse:" + Qt.md5("fileverse-chat/v1|" + root.noteId).substring(0, 16) : ""
     readonly property bool teamActive: root.teamOn && root.isShared && root.viaReflection && root.mode === "edit"
     function chatm(method, args, cb) { root.core("chat_call", [method, JSON.stringify(args || [])], function (raw) { if (cb) cb(root.j(raw) || { ok: false, error: "no answer from the core" }) }) }
+    // chat_module_persist: a test build of chat_module with libchat persistence (same API). With it a
+    // restarted member keeps the group, so the new-group fallback stays off to show libchat's recovery.
+    property string teamModule: ""
     // What a peer's presence says about chat: { addr, convo, live } per online editor, from
     // reflection_core's chatAddresses (0.7.0); see teamAdvertise.
     function teamPresenceOf(c) {
@@ -1420,6 +1423,7 @@ Item {
         if (!root.teamMod.inited) {
             // no preset: chat_module's default (logos.test), or the node loam_core already runs
             root.chatm("init", [{}], function (r) {
+                if (r.module && r.module !== root.teamModule) { root.teamModule = String(r.module); console.log("fileverse team chat: using " + root.teamModule) }
                 if (!r.ok) {
                     var e = String(r.error || "")
                     root.teamMod = { checked: true, available: !/not installed|not answering|could not reach/.test(e), inited: false, state: "", address: "", error: e }
@@ -1552,7 +1556,7 @@ Item {
         // group under the old, now revoked key, and Logos Chat ignores adding them again. After two
         // re-adds that did not bring them back, start a new group (at most every 10 minutes).
         var stuck = missing.filter(function (p) { return members[p.addr] && (root.teamHeal[p.addr] || 0) >= 2 })
-        if (stuck.length && Date.now() - root.teamRotatedAt > 600000) {
+        if (stuck.length && root.teamModule !== "chat_module_persist" && Date.now() - root.teamRotatedAt > 600000) {
             root.teamRotatedAt = Date.now()
             root.teamStartGroup("Started a new chat: " + stuck.map(function (p) { return root.teamName(p.addr) }).join(", ")
                                 + " couldn't rejoin the old one (their Logos Chat was reset). Earlier messages stay in Logos Chat.")
@@ -4282,7 +4286,8 @@ Item {
                         }
                         Hint {
                             visible: root.teamOn && root.teamMod.inited
-                            text: (root.teamConvo ? root.teamMembers.filter(function (m) { return !m.pending }).length + " in this chat" : root.teamHistory ? "This chat is from before a restart: readable until an editor adds you back" : "No chat yet")
+                            text: (root.teamModule === "chat_module_persist" ? "Chat Module (persistence test) · " : "")
+                                  + (root.teamConvo ? root.teamMembers.filter(function (m) { return !m.pending }).length + " in this chat" : root.teamHistory ? "This chat is from before a restart: readable until an editor adds you back" : "No chat yet")
                                   + (root.teamMembers.some(function (m) { return m.pending }) ? " · joining: " + root.teamMembers.filter(function (m) { return m.pending }).map(function (m) { return root.teamName(m.address) }).join(", ") : "")
                         }
                         Hint {
