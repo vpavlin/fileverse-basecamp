@@ -1,5 +1,24 @@
 # What was tested, and how to repeat it
 
+## Team chat live test: where it ended (2026-12-17)
+
+Václav's Basecamp and a Basecamp 0.4.2 test instance on Atlas (jimmy), logos.test, fileverse core 0.22.3 / view 0.27.5, reflection_core 0.7.1:
+- **Proven:**
+  - one group per shared draft;
+  - messages both ways (run on 0.27.2);
+  - AI proposal → Apply → the edit reaching the other side through Reflection.
+- **Found and fixed on the way:**
+  - two groups not converging (0.27.2);
+  - the stale "joining" note (0.27.3);
+  - names and the history note (0.27.3);
+  - the flapping delivery state in the header (0.27.4);
+  - proposals as team-chat cards (0.27.4);
+  - presence losing chat addresses: reflection_core 0.7.1 (author_left deleted them, and an unchanged set_chat_address didn't send), plus view 0.27.5 re-advertising every minute.
+- **Open, below Fileverse:** Atlas's receive dies after a few minutes. It keeps 3–6 relay peers, its sends report success and delivery_state keeps flapping, but nothing arrives. After Václav's restart Atlas saw nobody online and started its own group alone (aae429e4…, 17:37). That is delivery/chat_module (possibly the per-IP limit on the office network), not Fileverse.
+- **Restart heal:** not proven end to end, because receive died first. Proper restarts need libchat persistence (logos-chat #398/#405/#409); see TEAM-CHAT.md. A chat_module built with it can't be side-loaded into Basecamp 0.4.2: an unsigned package under a Logos name fails the per-load hash check.
+- **Revoked key:** Václav's two Basecamps (everyday and bv-try) likely share one chat account, which revokes one installation's key.
+- **Logs:** Atlas's chat_module log is ~/bc-gui/fvchat/.local/share/Logos/LogosBasecamp/module_data/chat_module/cc29998d8e41/chat_module_20261217_172353.log. The Basecamp log with the presence lines for that run was overwritten.
+
 ## view 0.27.5: restart heal, round 2 (2026-12-17)
 
 - jimmy's restart test on 0.27.3 (Atlas) with Václav on 0.27.2 failed:
