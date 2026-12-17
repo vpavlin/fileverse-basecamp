@@ -1,5 +1,17 @@
 # What was tested, and how to repeat it
 
+## core 0.23.0 + view 0.27.7: documents opened from Logos Chat (2026-12-17)
+
+- For jimmy's "Open in Fileverse" button in a test build of the Logos Chat app (Václav's request): open_chat_doc, join_chat_doc and take_open_request. The view binds the team chat to the conversation; see docs/TEAM-CHAT.md.
+- Checked headless with logosctl 0.3.2 (session `chatdoc`):
+  - Setup: Basecamp 0.4.2's storage_module 3.1.1 was needed, because fileverse_core wants ^3.1.0 and logosctl embeds 3.0.2. reflection_core 0.7.0 and its dependencies were copied from the test Basecamp.
+  - open_chat_doc made a draft linked to a new note, with chat `{bound, convo, module}`.
+  - take_open_request answered the draft once, then "".
+  - Wrong conversation ids and unknown modules are refused.
+  - join_chat_doc with the same note reused the draft. With an unknown note it joined and created a draft titled by `title`, after an untitled first try. A non-hex id is refused.
+- Harness: mode teambound. The open request opens the draft with the panel on conversation bound1, and no group is created or added to. The other team modes are unchanged.
+- Not checked here: the Chat app calling it inside Basecamp (jimmy's test).
+
 ## core 0.22.4 + view 0.27.6: chat_module_persist test hook (2026-12-17)
 
 - For jimmy's persistence round, chat_module_persist is chat_module 0.4.1 built on logos-chat #398→#405→#409 (5ad6e7b) with LIBCHAT_PERSISTENCE_ENABLED=true. It is renamed so Basecamp accepts it unsigned. Test package 0.4.2-dev.1; source vpavlin/logos-chat-module, branch test/chat-module-persist.

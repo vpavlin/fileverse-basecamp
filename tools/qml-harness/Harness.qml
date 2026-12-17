@@ -29,6 +29,7 @@ Window {
     readonly property string teamMe: mode === "teamjoin" ? "44".repeat(32) : "11".repeat(32)
     readonly property string teamPeer: "22".repeat(32)
     property var teamSent: []
+    property string openReq: mode === "teambound" ? "abc123" : ""
     property var teamAdds: []
     property int polls: 0
     property var pinned: null
@@ -84,7 +85,9 @@ Window {
     function draft() {
         var md = "# Logos plan\n\nWe go **self-sovereign**: [Logos](https://logos.co).\n\n## Steps\n\n- IPFS node module\n- Logos Storage\n  - copy blocks\n\n1. edit\n2. publish\n\n> no servers\n\n```\nfvbc://ipfs/bafk…\n```\n\n| what | where |\n|---|---|\n| blocks | IPFS + Storage |\n"
         return { id: "abc123", title: "Logos plan", markdown: md, sourceUrl: "", preview: win.previewOf(), published: (mode === "edit" || (mode.indexOf("pin") === 0 && mode !== "pinname")) ? { link: "fvbc://ipfs/bafkreiexample#key=k", at: 1792700000000 } : null, pinned: win.pinned,
-                 reflection: (mode === "shared" || mode === "sharedmd" || mode === "sharedcatchup" || mode.indexOf("team") === 0) ? { id: "ab".repeat(32) } : undefined }
+                 reflection: (mode === "shared" || mode === "sharedmd" || mode === "sharedcatchup" || mode.indexOf("team") === 0) ? { id: "ab".repeat(32) } : undefined,
+                 // teambound: a draft the Logos Chat app made for its conversation "bound1"
+                 chat: mode === "teambound" ? { convo: "bound1", bound: true, module: "chat_module", since: 1 } : undefined }
     }
     function previewOf() {
         var b = [
@@ -169,6 +172,7 @@ Window {
             drafts: [ { id: "abc123", title: "Logos plan", updatedAt: 1792700000000, link: "fvbc://x", publishedAt: 1792700000000 }, { id: "d2", title: "Notes", updatedAt: 1792690000000, shared: true, reflection: "ab" } ] }
         if (method === "node_status") return { ok: true, reachable: true, source: "ipfs_module", peers: 43, pins: 12, repoSize: 52428800, api: "http://127.0.0.1:40263", gateway: "http://127.0.0.1:34231", peerId: "12D3KooWHeYVZC3hgJsXByFqD2tnVPdbhEfHt8rzJbXh5" }
         if (method === "storage_status") return { ok: true, available: true, peerId: "16Uiu2…" }
+        if (method === "take_open_request") { var tr = win.openReq; win.openReq = ""; return { ok: true, draftId: tr } }
         if (method === "draft_get" || method === "draft_save" || method === "draft_save_rich" || method === "draft_create") return { ok: true, draft: win.draft() }
         // A crude stand-in for the core's Markdown -> HTML (the real one is tested in Rust).
         if (method === "rich_html") return { ok: true, html: String(args[0]).split("\n\n").map(function (b) {
@@ -205,7 +209,7 @@ Window {
             if (cm === "set_display_name") { console.log("SET_NAME", JSON.stringify(ca)); return { ok: true, value: true } }
             if (cm === "status") return { ok: true, value: { delivery_state: "online" } }
             if (cm === "get_display_name") return { ok: true, value: ca[0] === win.teamPeer ? "Bob" : "" }
-            if (cm === "list_conversations") return { ok: true, value: mode === "teamnew" ? [] : [ { convo_id: mode === "teamjoin" ? "mine99" : "c0ffee", kind: "group", name: "Logos plan", description: view.item.teamTag, history_only: false, last_activity_ms: 1, message_count: 3 } ] }
+            if (cm === "list_conversations") return { ok: true, value: mode === "teamnew" ? [] : mode === "teambound" ? [ { convo_id: "bound1", kind: "group", name: "Design chat", description: "", history_only: false, last_activity_ms: 1, message_count: 3 } ] : [ { convo_id: mode === "teamjoin" ? "mine99" : "c0ffee", kind: "group", name: "Logos plan", description: view.item.teamTag, history_only: false, last_activity_ms: 1, message_count: 3 } ] }
             if (cm === "get_messages") return { ok: true, value: [
                 { from_self: false, sender: win.teamPeer, content: "Should Storage be described as backups?", timestamp_ms: 1792700000000 },
                 { from_self: true, content: "Yes, and say the IPFS node is optional.", timestamp_ms: 1792700060000 },
@@ -366,7 +370,7 @@ Window {
     }
     Timer {
         id: teamTimer; interval: 1500
-        onTriggered: { view.item.teamToggle(); teamTimer2.start() }
+        onTriggered: { if (win.mode !== "teambound") view.item.teamToggle(); teamTimer2.start() }
     }
     Timer {
         id: teamTimer3; interval: 3000

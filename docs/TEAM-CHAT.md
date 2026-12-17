@@ -71,6 +71,28 @@ open shared draft, so the change reaches the others like typing. The chat is tol
 "<name> applied n of m edits from <who>'s proposal." Which edits you applied is kept on this
 device only. In the transcript sent to an AI, a proposal is summarised, not pasted as JSON.
 
+## Documents opened from Logos Chat (core 0.23.0, view 0.27.7)
+
+A Logos Chat build (chat_ui_persist, jimmy's test) can turn a group conversation into a shared
+document. It calls fileverse_core; the contract is in docs/contracts/fileverse_core.lidl:
+
+- `open_chat_doc(convo_id, title, chat_module)` → `{ ok, draftId, joinId }`. Creates a Reflection
+  note titled `title` and a draft linked to it. The draft's chat is **bound** to `convo_id` in
+  `chat_module` ("chat_module" or "chat_module_persist"). `joinId` is the note id.
+- `join_chat_doc(join_id, convo_id, chat_module, title)` → `{ ok, draftId }`. For the other
+  members: joins the note (`join_id`, also accepted as `something:<id>`), or reuses a draft
+  already linked to it, and binds the chat the same way. `title` names the draft when the
+  note's name hasn't arrived yet.
+- `take_open_request()` → `{ ok, draftId }`. The view polls it every 2 s. The last open or join
+  leaves a mark there; the view opens that draft with its team chat panel, turning team chat
+  on if it was off.
+
+A bound chat (`draft.chat = { convo, bound: true, module }`) is the conversation, not a group
+Fileverse runs. Fileverse reads and sends there, and never creates a group, adds members or
+starts a new one: membership belongs to the chat. If the conversation isn't on this device, or
+is read-only after a restart, the panel says so. If Fileverse uses a different chat module than
+the one the conversation is in, the panel says that too. chat_link keeps a bound chat bound.
+
 ## What leaves the device
 
 - Your chat address, to the editors of the note (in presence).

@@ -1458,6 +1458,35 @@ Item {
                 root.teamOnlinePeers().forEach(function (p) { if (p.live && p.convo && p.addr < canonAddr) { canonAddr = p.addr; canon = p.convo } })
                 root.teamCanon = canon; root.teamCanonAddr = canon ? canonAddr : ""
                 live.sort(function (a, b) { return (b.convo_id === canon) - (a.convo_id === canon) || (b.convo_id === linked) - (a.convo_id === linked) || (b.last_activity_ms || 0) - (a.last_activity_ms || 0) })
+                if (root.teamBound) {
+                    var b = convos.filter(function (c) { return c.convo_id === root.teamBound.convo })[0]
+                    root.teamConvo = b && !b.history_only ? root.teamBound.convo : ""
+                    root.teamHistory = b && b.history_only ? root.teamBound.convo : ""
+                    root.teamNote = root.teamBound.module && root.teamModule && root.teamBound.module !== root.teamModule
+                        ? "This chat is in " + root.teamBound.module + ", but Fileverse is using " + root.teamModule + "."
+                        : !b ? "This document's chat (from Logos Chat) isn't on this device yet."
+                        : b.history_only ? "This chat is read-only here until someone in it adds you back (in Logos Chat)." : ""
+                    root.teamAdvertise()
+                    var bshown = root.teamConvo || root.teamHistory
+                    if (!bshown) { root.teamMsgs = []; root.teamMembers = []; return done() }
+                    root.chatm("get_messages", [bshown], function (gm) {
+                        if (gm.ok && Array.isArray(gm.value)) {
+                            if (gm.value.length !== root.teamMsgs.length) {
+                                if (root.teamOpen) root.teamSeen = gm.value.length
+                                else root.teamUnread = Math.max(0, gm.value.length - root.teamSeen)
+                            }
+                            root.teamMsgs = gm.value
+                            root.teamLearnNames(gm.value.map(function (x) { return x.sender || "" }))
+                        }
+                        if (!root.teamConvo) return done()
+                        root.chatm("list_group_members", [root.teamConvo], function (gl) {
+                            root.teamMembers = gl.ok && Array.isArray(gl.value) ? gl.value : []
+                            root.teamLearnNames(root.teamMembers.map(function (x) { return x.address }))
+                            done()
+                        })
+                    })
+                    return
+                }
                 var hist = mine.filter(function (c) { return c.history_only })
                 hist.sort(function (a, b) { return (b.last_activity_ms || 0) - (a.last_activity_ms || 0) })
                 // a group just made here may not be listed yet: keep it rather than fall back to an older one
@@ -1573,6 +1602,23 @@ Item {
         })
     }
     Timer { interval: 3000; running: root.teamActive; repeat: true; triggeredOnStart: true; onTriggered: root.teamTick() }
+    // The Logos Chat app opened or joined a document for a chat (open_chat_doc / join_chat_doc):
+    // show it with its team chat
+    Timer {
+        interval: 2000; running: true; repeat: true; triggeredOnStart: true
+        onTriggered: root.core("take_open_request", [], function (raw) {
+            var r = root.j(raw)
+            if (!r || !r.ok || !r.draftId) return
+            console.log("fileverse team chat: opening " + r.draftId + " for the Logos Chat app")
+            if (!root.teamOn) root.teamEnable()
+            root.showSettings = false; root.section = "drafts"; root.chatOpen = false
+            root.refresh()
+            root.act("draft_get", [r.draftId], "", function (g) { root.editDraft(g.draft); if (!root.teamOpen) root.teamToggle() })
+        })
+    }
+    // A draft the Logos Chat app made for one of its conversations: its chat is that conversation,
+    // and the chat owns who is in it (no new groups, no adds here)
+    readonly property var teamBound: root.draft && root.draft.chat && root.draft.chat.bound ? root.draft.chat : null
     function teamSend(text) {
         text = String(text || "").trim()
         if (!text || !root.teamConvo) return false

@@ -133,6 +133,21 @@ pub trait FileverseCoreModule: Send + Sync + 'static {
     fn chat_call(&self, method: String, args_json: String) -> String;
     /// Link a shared draft to its group chat (chat_module conversation id; "" unlinks).
     fn chat_link(&self, draft_id: String, convo_id: String) -> String;
+    /// From the Logos Chat app: a new shared document (a Reflection note) for an existing group
+    /// conversation. `chat_module` is "chat_module" or "chat_module_persist". The draft's team
+    /// chat is bound to `convo_id`: Fileverse only reads and sends there, and never creates a
+    /// group or adds members (the chat owns membership). Returns `{ ok, draftId, joinId }`;
+    /// `joinId` (the note id) is what the other members pass to join_chat_doc. The view opens
+    /// the draft with the chat panel the next time it is shown.
+    fn open_chat_doc(&self, convo_id: String, title: String, chat_module: String) -> String;
+    /// From the Logos Chat app, for the other members: join the shared document `join_id` (a
+    /// note id, also accepted as "...:<id>") and bind its team chat to `convo_id`. `title` names
+    /// the draft when the note has no name here yet (it may be empty). A draft already linked to
+    /// that note is reused. Returns `{ ok, draftId }`.
+    fn join_chat_doc(&self, join_id: String, convo_id: String, chat_module: String, title: String) -> String;
+    /// For the view: the draft open_chat_doc/join_chat_doc asked to show, once. `{ ok, draftId }`
+    /// with draftId "" when there is none.
+    fn take_open_request(&self) -> String;
     /// Call the app that opened an AI chat session (the provider the ai.session intent's answer
     /// names, ai-session/1 contract): `method` one of sessionChat, job, jobDelta, cancel,
     /// closeSession, sessions; `args_json` `{ provider, args }` with `args` a JSON array of
@@ -452,6 +467,40 @@ fn delivery_ok(r: Result<Value, logos_rust_sdk::LogosError>) -> Result<Value, St
         return if ok { Ok(v.get("value").cloned().unwrap_or(Value::Null)) } else { Err(v["error"].as_str().map(str::to_string).unwrap_or_else(|| v.to_string())) };
     }
     if v.is_null() { Err("no answer".into()) } else { Ok(v) }
+}
+
+/// The draft open_chat_doc / join_chat_doc asked the view to show ("" when none).
+fn open_request() -> &'static std::sync::Mutex<String> {
+    static R: std::sync::OnceLock<std::sync::Mutex<String>> = std::sync::OnceLock::new();
+    R.get_or_init(|| std::sync::Mutex::new(String::new()))
+}
+
+/// The conversation id and chat module of a chat document, checked.
+fn chat_bind_args(convo_id: &str, chat_module: &str) -> Result<(String, &'static str), String> {
+    let c = convo_id.trim().to_string();
+    if c.is_empty() || c.len() > 128 || !c.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_') {
+        return Err("not a chat conversation id".into());
+    }
+    let m = match chat_module.trim() {
+        "" | "chat_module" => "chat_module",
+        "chat_module_persist" => "chat_module_persist",
+        other => return Err(format!("not a Logos Chat module: {other}")),
+    };
+    Ok((c, m))
+}
+
+/// A Reflection note's text as draft Markdown: a line of only blanks (outside code blocks)
+/// is an empty paragraph, `&nbsp;` in Fileverse (the view's fromNote).
+fn note_to_markdown(text: &str) -> String {
+    let mut fence = false;
+    text.split('\n')
+        .map(|l| {
+            let lead = l.len() - l.trim_start_matches(' ').len();
+            if lead <= 3 && (l[lead..].starts_with("```") || l[lead..].starts_with("~~~")) { fence = !fence; return l.to_string(); }
+            if !fence && !l.is_empty() && l.chars().all(|c| c == ' ' || c == '\t' || c == '\u{a0}') { "&nbsp;".to_string() } else { l.to_string() }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Which Logos Chat module to call: `chat_module_persist` (a test build of chat_module with
@@ -1108,6 +1157,27 @@ impl FileverseCoreModuleImpl {
         let dir = self.state.lock().unwrap().drafts_dir().ok_or("module not ready")?;
         let base = dir.parent().ok_or("module not ready")?.to_path_buf();
         Ok(base.join("chats").join(format!("{id}.json")))
+    }
+
+    /// A draft for a chat document: created, linked to Reflection note `note`, its team chat
+    /// bound to `convo` in `module`, and marked to be shown. Returns its id.
+    fn chat_doc_draft(&self, title: &str, markdown: &str, note: &str, convo: &str, module: &str) -> Result<String, String> {
+        let c: Value = serde_json::from_str(&self.draft_create(title.to_string(), markdown.to_string(), String::new())).map_err(|e| e.to_string())?;
+        let id = c["draft"]["id"].as_str().ok_or("could not create the draft")?.to_string();
+        let l: Value = serde_json::from_str(&self.reflection_link(id.clone(), note.to_string())).map_err(|e| e.to_string())?;
+        if l["ok"].as_bool() != Some(true) {
+            return Err(l["error"].as_str().unwrap_or("could not link the draft").to_string());
+        }
+        self.bind_chat(&id, convo, module)?;
+        *open_request().lock().unwrap() = id.clone();
+        Ok(id)
+    }
+
+    fn bind_chat(&self, draft_id: &str, convo: &str, module: &str) -> Result<(), String> {
+        let (p, mut d) = self.load_draft(draft_id)?;
+        d["chat"] = json!({ "convo": convo, "since": now_ms(), "bound": true, "module": module });
+        write_private(&p, &d.to_string());
+        Ok(())
     }
 
     fn load_draft(&self, id: &str) -> Result<(PathBuf, Value), String> {
@@ -1917,10 +1987,76 @@ impl FileverseCoreModule for FileverseCoreModuleImpl {
             return err("not a chat conversation id");
         }
         if let Some(o) = d.as_object_mut() {
-            if c.is_empty() { o.remove("chat"); } else { o.insert("chat".into(), json!({ "convo": c, "since": now_ms() })); }
+            let keep = o.get("chat").filter(|v| v["convo"].as_str() == Some(c.as_str()) && v["bound"].as_bool() == Some(true)).is_some();
+            if c.is_empty() { o.remove("chat"); } else if !keep { o.insert("chat".into(), json!({ "convo": c, "since": now_ms() })); }
         }
         write_private(&p, &d.to_string());
         json!({ "ok": true }).to_string()
+    }
+
+    fn open_chat_doc(&self, convo_id: String, title: String, chat_module: String) -> String {
+        let (convo, module) = match chat_bind_args(&convo_id, &chat_module) {
+            Ok(x) => x,
+            Err(e) => return err(e),
+        };
+        let title = if title.trim().is_empty() { "Chat notes".to_string() } else { title.trim().chars().take(120).collect() };
+        let r: Value = serde_json::from_str(&self.reflection_call("create_document".into(), json!([title]).to_string())).unwrap_or(Value::Null);
+        let note = match r["id"].as_str() {
+            Some(id) if r["ok"].as_bool() != Some(false) => id.to_string(),
+            _ => return err(format!("Reflection could not create the document: {}", r["error"].as_str().unwrap_or("no answer"))),
+        };
+        let draft_id = match self.chat_doc_draft(&title, "", &note, &convo, module) {
+            Ok(id) => id,
+            Err(e) => return err(e),
+        };
+        eprintln!("fileverse_core: open_chat_doc: draft {draft_id}, note {note}, chat {module}:{convo}");
+        json!({ "ok": true, "draftId": draft_id, "joinId": note }).to_string()
+    }
+
+    fn join_chat_doc(&self, join_id: String, convo_id: String, chat_module: String, title: String) -> String {
+        let (convo, module) = match chat_bind_args(&convo_id, &chat_module) {
+            Ok(x) => x,
+            Err(e) => return err(e),
+        };
+        let note = join_id.trim().rsplit(':').next().unwrap_or("").trim().to_lowercase();
+        if note.len() != 64 || !note.chars().all(|c| c.is_ascii_hexdigit()) {
+            return err("not a Fileverse shared document id (64 hex characters)");
+        }
+        // a draft already linked to this note: bind its chat and show it
+        let existing = self.state.lock().unwrap().drafts_dir().and_then(|d| std::fs::read_dir(d).ok()).and_then(|it| {
+            it.filter_map(|e| e.ok())
+                .filter_map(|e| std::fs::read(e.path()).ok())
+                .filter_map(|b| serde_json::from_slice::<Value>(&b).ok())
+                .find(|d| d["reflection"]["id"].as_str() == Some(note.as_str()))
+                .and_then(|d| d["id"].as_str().map(String::from))
+        });
+        if let Some(id) = existing {
+            if let Err(e) = self.bind_chat(&id, &convo, module) {
+                return err(e);
+            }
+            *open_request().lock().unwrap() = id.clone();
+            return json!({ "ok": true, "draftId": id }).to_string();
+        }
+        let j: Value = serde_json::from_str(&self.reflection_call("join_document".into(), json!([note]).to_string())).unwrap_or(Value::Null);
+        if j["ok"].as_bool() != Some(true) {
+            return err(format!("Reflection could not join the document: {}", j["error"].as_str().unwrap_or("no answer")));
+        }
+        let given = title.trim().chars().take(120).collect::<String>();
+        let name = j["current"]["name"].as_str().filter(|n| !n.is_empty() && *n != "Untitled")
+            .map(String::from)
+            .unwrap_or_else(|| if given.is_empty() { "Shared document".to_string() } else { given });
+        let text = j["current"]["text"].as_str().unwrap_or("");
+        let draft_id = match self.chat_doc_draft(&name, &note_to_markdown(text), &note, &convo, module) {
+            Ok(id) => id,
+            Err(e) => return err(e),
+        };
+        eprintln!("fileverse_core: join_chat_doc: draft {draft_id}, note {note}, chat {module}:{convo}");
+        json!({ "ok": true, "draftId": draft_id }).to_string()
+    }
+
+    fn take_open_request(&self) -> String {
+        let id = std::mem::take(&mut *open_request().lock().unwrap());
+        json!({ "ok": true, "draftId": id }).to_string()
     }
 
     fn ai_call(&self, method: String, args_json: String) -> String {
