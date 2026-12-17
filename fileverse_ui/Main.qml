@@ -1403,8 +1403,8 @@ Item {
         root.teamTicking = true
         var done = function () { root.teamTicking = false }
         if (!root.teamMod.inited) {
-            var pre = root.snap && root.snap.prefs && root.snap.prefs.teamPreset   // testing only: e.g. "logos.dev"
-            root.chatm("init", [pre ? { delivery_preset: String(pre) } : {}], function (r) {
+            // no preset: chat_module's default (logos.test), or the node loam_core already runs
+            root.chatm("init", [{}], function (r) {
                 if (!r.ok) {
                     var e = String(r.error || "")
                     root.teamMod = { checked: true, available: !/not installed|not answering|could not reach/.test(e), inited: false, state: "", address: "", error: e }

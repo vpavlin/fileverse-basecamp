@@ -49,7 +49,7 @@ address in presence, `set_chat_address` / `current.chatAddresses`).
 ### Logos Chat (chat_module 0.4.1, delivery_module 0.4.2, libp2p_module 1.1.2) findings
 
 1. **delivery_state flaps.** `status().delivery_state` and the "delivery is online/offline"
-   log alternate every few seconds while group messages flow (logos.dev, two nodes). It also said
+   log alternate every few seconds while group messages flow (logos.dev headless rig, since dropped: logos.test only). It also said
    "online" with zero connected peers (logos.test in the sandbox, followed by "no connected
    peer").
 2. **delivery_module 0.4.2 declares libp2p_module optional**, but logos.dev fails without it
