@@ -1,5 +1,17 @@
 # What was tested, and how to repeat it
 
+## core 0.22.1 + view 0.27.1: re-review fixes (2026-12-17)
+
+- **core 0.22.1**: depends on reflection_core `>=0.7.0` (the version that carries the chat address in presence). No code change.
+- **view 0.27.1**, from the UI/UX re-review:
+  - Text fields use palette roles only (`backgroundSecondary`, `borderSubtle`, `primary` on focus, `text`, `textPlaceholder`), no `Theme.controls.field`. In Basecamp 0.4.2 the settings fields (review name, LNS name) render dark.
+  - Tooltips go through one `Tip` component: at most 360 px wide, word-wrapped.
+  - No emoji in labels (Team chat, AI chat, Write with AI, Draft a proposal, the AI result). The sidebar tagline is gone.
+  - AI result card, AI-chat edit cards and open review threads have neutral borders (`borderSubtle`); state stays in the chip or text, applied edits keep the success border.
+  - Title on its own row: the editor title sits above the status chip and buttons, the review-document title above its revision line and buttons. With the AI chat open (narrow editor) "Logos plan" shows in full; before, it was cut to "Logo".
+- Checked: harness modes edit, fvdoc, doc, settings, chat, team, shared, home (no QML errors); Basecamp 0.4.2 with reflection_core 0.7.0: editor title row and settings fields.
+- Not yet: Settings as list rows (0.28), chips as badges, toolbar emoji (F10), the layout move (0.29).
+
 ## view 0.27.0: UI/UX review, step 1 (2026-12-17)
 
 The first of three steps on [the UI/UX review](reviews/ui-ux-2026-12-17.md) (Václav: all five of the

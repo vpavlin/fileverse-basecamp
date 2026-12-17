@@ -2650,25 +2650,27 @@ Item {
     // ── building blocks ──
     // LogosTextField's look (Theme.controls.field, so a theme's field styling applies) on a
     // TextField, for the accepted/textEdited signals and cursor control the forms here use.
+    // LogosTextField's look from palette roles (Basecamp 0.4.2's theme predates
+    // Theme.controls.field), on a TextField for the accepted/textEdited signals used here
+    // a tooltip at most 360 px wide, its text wrapped
+    component Tip: LogosToolTip {
+        width: Math.min(implicitWidth, 360)
+        Component.onCompleted: if (contentItem) contentItem.wrapMode = Text.WordWrap
+    }
     component Field: TextField {
-        // Basecamp 0.4.2's theme has only some of Theme.controls.field; the rest falls back
-        // to the palette values LogosTextField uses there
-        readonly property var tk: Theme.controls.field
-        color: tk.text !== undefined ? tk.text : Theme.palette.text
-        placeholderTextColor: tk.placeholder !== undefined ? tk.placeholder : Theme.palette.textPlaceholder
+        color: Theme.palette.text
+        placeholderTextColor: Theme.palette.textPlaceholder
         font.pixelSize: Theme.typography.secondaryText
         font.family: Theme.typography.publicSans
-        leftPadding: tk.paddingX !== undefined ? tk.paddingX : 12
-        rightPadding: tk.paddingX !== undefined ? tk.paddingX : 12
-        implicitHeight: tk.height !== undefined ? tk.height : 40
+        leftPadding: 12
+        rightPadding: 12
+        implicitHeight: 40
         selectByMouse: true
         background: Rectangle {
-            readonly property var tk: Theme.controls.field
-            radius: tk.radius !== undefined ? tk.radius : Theme.spacing.radiusSmall
-            color: tk.background !== undefined ? tk.background : Theme.palette.backgroundSecondary
-            border.width: parent.activeFocus ? 2 : (tk.borderWidth !== undefined ? tk.borderWidth : 1)
-            border.color: parent.activeFocus ? (tk.borderFocus !== undefined ? tk.borderFocus : Theme.palette.primary)
-                                             : (tk.border !== undefined ? tk.border : Theme.palette.borderSubtle)
+            radius: Theme.spacing.radiusSmall
+            color: Theme.palette.backgroundSecondary
+            border.width: parent.activeFocus ? 2 : 1
+            border.color: parent.activeFocus ? Theme.palette.primary : Theme.palette.borderSubtle
         }
     }
     component Hint: LogosText {
@@ -2912,7 +2914,6 @@ Item {
                         Layout.fillWidth: true
                         spacing: 0
                         LogosText { textFormat: Text.PlainText; font.pixelSize: 16; font.weight: Theme.typography.weightBold; text: "Fileverse" }
-                        LogosText { textFormat: Text.PlainText; font.pixelSize: 11; color: Theme.palette.textTertiary; text: "self-sovereign · no Fileverse server" }
                     }
                 }
 
@@ -3560,28 +3561,29 @@ Item {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     spacing: Theme.spacing.small
+                    Field {
+                        id: titleField
+                        Layout.fillWidth: true
+                        font.pixelSize: 22
+                        font.weight: Theme.typography.weightBold
+                        placeholderText: "Title"
+                        background: Item {}
+                        onTextEdited: { root.draftDirty = true; previewTimer.restart() }
+                        // a title set by opening a document shows from its start when the field is narrow
+                        onTextChanged: if (!activeFocus) cursorPosition = 0
+                        // Tab or Enter in the title goes on into the text (not to the buttons)
+                        Keys.onTabPressed: function (e) { root.focusEditor(); e.accepted = true }
+                        Keys.onReturnPressed: function (e) { root.focusEditor(); e.accepted = true }
+                        Keys.onEnterPressed: function (e) { root.focusEditor(); e.accepted = true }
+                    }
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: Theme.spacing.small
-                        Field {
-                            id: titleField
-                            Layout.fillWidth: true
-                            font.pixelSize: 22
-                            font.weight: Theme.typography.weightBold
-                            placeholderText: "Title"
-                            background: Item {}
-                            onTextEdited: { root.draftDirty = true; previewTimer.restart() }
-                            // a title set by opening a document shows from its start when the field is narrow
-                            onTextChanged: if (!activeFocus) cursorPosition = 0
-                            // Tab or Enter in the title goes on into the text (not to the buttons)
-                            Keys.onTabPressed: function (e) { root.focusEditor(); e.accepted = true }
-                            Keys.onReturnPressed: function (e) { root.focusEditor(); e.accepted = true }
-                            Keys.onEnterPressed: function (e) { root.focusEditor(); e.accepted = true }
-                        }
                         Chip {
                             visible: !root.isShared
                             text: root.draftDirty ? "editing…" : "saved on this device"; tint: root.draftDirty ? Theme.palette.warning : Theme.palette.success
                         }
+                        Item { Layout.fillWidth: true }
                         LogosButton {
                             // reflection_core sends this device's cursor only when the user says so
                             // (one setting for every note, also Reflection's "Share my cursor")
@@ -3590,7 +3592,7 @@ Item {
                             text: on ? "Hide my cursor" : "Share my cursor"
                             onClicked: root.refl("set_settings", [JSON.stringify({ shareCursor: !on })], function () { root.refreshCollab(); if (!on) root.sendCursor() })
                             HoverHandler { id: cursorHover }
-                            LogosToolTip {
+                            Tip {
                                 visible: cursorHover.hovered
                                 text: parent.on ? "The others on Reflection notes see where you are in the text. Same setting as Reflection's \"Share my cursor\"."
                                       : "Show the others on Reflection notes where you are in the text. Same setting as Reflection's \"Share my cursor\"."
@@ -3608,7 +3610,7 @@ Item {
                             compact: true; text: "Share…"
                             onClicked: root.shareClicked()
                             HoverHandler { id: shareBtnHover }
-                            LogosToolTip {
+                            Tip {
                                 visible: shareBtnHover.hovered
                                 text: "Edit this document together with others, live. You get an id to send them; anyone with it can read and write. It also opens in the Reflection apps."
                             }
@@ -3617,7 +3619,7 @@ Item {
                             visible: !!root.draft; compact: true; text: "Send for review…"
                             onClicked: root.fvNewOpen = true
                             HoverHandler { id: reviewBtnHover }
-                            LogosToolTip {
+                            Tip {
                                 visible: reviewBtnHover.hovered
                                 text: "Make a review document from this draft: agents and people comment, suggest edits and write revisions; you decide. You get a link to hand to them (it carries the key)."
                             }
@@ -3662,10 +3664,10 @@ Item {
                             visible: root.isShared && root.viaReflection
                             compact: true
                             variant: LogosButton.Variant.Secondary
-                            text: "👥 Team chat" + (root.teamUnread > 0 ? " (" + root.teamUnread + ")" : "")
+                            text: "Team chat" + (root.teamUnread > 0 ? " (" + root.teamUnread + ")" : "")
                             onClicked: root.teamToggle()
                             HoverHandler { id: teamHover }
-                            LogosToolTip {
+                            Tip {
                                 visible: teamHover.hovered
                                 text: "Chat with the people editing this document (Logos Chat). Everyone who opens it is added automatically."
                             }
@@ -3673,10 +3675,10 @@ Item {
                         LogosButton {
                             compact: true
                             variant: LogosButton.Variant.Secondary
-                            text: root.chatBusy ? "💬 AI chat…" : "💬 AI chat"
+                            text: root.chatBusy ? "AI chat…" : "AI chat"
                             onClicked: root.chatToggle()
                             HoverHandler { id: chatHover }
-                            LogosToolTip {
+                            Tip {
                                 visible: chatHover.hovered
                                 text: "Talk with an AI about this document; it can propose edits for you to apply. Uses the AI Gateway app. The chat stays on this device."
                             }
@@ -3684,10 +3686,10 @@ Item {
                         LogosButton {
                             compact: true
                             variant: LogosButton.Variant.Secondary
-                            text: root.aiBusy ? "✨ AI is writing…" : "✨ Write with AI"
+                            text: root.aiBusy ? "AI is writing…" : "Write with AI"
                             onClicked: { root.aiOpen = !root.aiOpen; root.aiField = ""; root.aiNote = "" }
                             HoverHandler { id: aiHover }
-                            LogosToolTip {
+                            Tip {
                                 visible: aiHover.hovered
                                 text: "Continue, rewrite, summarize, translate or ask about the selection or this paragraph. Uses the AI Gateway app, which shows what is sent and lets you pick the model."
                             }
@@ -3702,7 +3704,7 @@ Item {
                                     width: 24; height: 24; radius: 12; color: modelData.color; border.color: Theme.palette.background; border.width: 2
                                     LogosText { anchors.centerIn: parent; textFormat: Text.PlainText; font.pixelSize: 11; font.weight: Theme.typography.weightBold; color: "white"; text: (modelData.name || "?").charAt(0).toUpperCase() }
                                     HoverHandler { id: peerHover }
-                                    LogosToolTip { visible: peerHover.hovered; text: modelData.name }
+                                    Tip { visible: peerHover.hovered; text: modelData.name }
                                 }
                             }
                         }
@@ -3712,7 +3714,7 @@ Item {
                                   + (root.collabOnline.length === 0 ? " · only you here" : (" · " + (root.collabOnline.length + 1) + " here"))
                             tint: root.collab.transport && root.collab.transport.connected ? Theme.palette.success : Theme.palette.warning
                             HoverHandler { id: shareHover }
-                            LogosToolTip {
+                            Tip {
                                 visible: shareHover.hovered
                                 text: "Shared through Reflection on " + root.networksLabel(root.collab.networks) + ". It also opens in the Reflection app."
                                       + (root.networkStatusText(root.collab.networkStatus) !== "" ? " " + root.networkStatusText(root.collab.networkStatus)
@@ -3728,7 +3730,7 @@ Item {
                             text: behind ? "catching up…" : "sending…"
                             tint: Theme.palette.warning
                             HoverHandler { id: deliveryHover }
-                            LogosToolTip {
+                            Tip {
                                 visible: deliveryHover.hovered
                                 text: parent.behind
                                       ? "Some of the others' changes have not arrived yet. Reflection keeps asking for them; the text fills in when they come. Keep the document open."
@@ -3820,7 +3822,7 @@ Item {
                                             text: modelData[1] === "task" && root.blockKind === "done" ? "☑ Task" : modelData[0]
                                         }
                                         MouseArea { id: tbMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: modelData[3]() }
-                                        LogosToolTip { text: modelData[2]; visible: tbMouse.containsMouse && text !== "" }
+                                        Tip { text: modelData[2]; visible: tbMouse.containsMouse && text !== "" }
                                     }
                                 }
                             }
@@ -3909,15 +3911,15 @@ Item {
                         visible: root.aiResult !== null
                         implicitHeight: aiCol.implicitHeight + 20
                         radius: Theme.spacing.radiusLarge
-                        color: Theme.colors.getColor(Theme.palette.primary, 0.08)
-                        border.color: Theme.colors.getColor(Theme.palette.primary, 0.5)
+                        color: Theme.palette.backgroundSecondary
+                        border.color: Theme.palette.borderSubtle
                         ColumnLayout {
                             id: aiCol
                             anchors { left: parent.left; right: parent.right; top: parent.top; margins: 10 }
                             spacing: 6
                             LogosText {
                                 Layout.fillWidth: true; textFormat: Text.PlainText; font.pixelSize: 12; color: Theme.palette.textSecondary; elide: Text.ElideRight
-                                text: root.aiResult ? ("✨ " + root.aiResult.label
+                                text: root.aiResult ? (root.aiResult.label
                                       + (root.aiWho(root.aiResult) ? " · " + root.aiWho(root.aiResult) : "")
                                       + " — review it, then choose where it goes") : ""
                             }
@@ -4004,7 +4006,7 @@ Item {
                                     if (l) root.openLink(l)
                                 }
                                 HoverHandler { cursorShape: richArea.hoveredLink ? Qt.PointingHandCursor : Qt.IBeamCursor }
-                                LogosToolTip {
+                                Tip {
                                     visible: richArea.hoveredLink !== ""
                                     text: "Ctrl+click to open the link"
                                 }
@@ -4154,7 +4156,7 @@ Item {
                         spacing: 8
                         RowLayout {
                             Layout.fillWidth: true
-                            LogosText { Layout.fillWidth: true; textFormat: Text.PlainText; font.pixelSize: 15; font.weight: Theme.typography.weightBold; text: "👥 Team chat" }
+                            LogosText { Layout.fillWidth: true; textFormat: Text.PlainText; font.pixelSize: 15; font.weight: Theme.typography.weightBold; text: "Team chat" }
                             LogosIconButton { iconSource: LogosIcons.close; size: 32; flat: true; Accessible.name: "Close team chat"; onClicked: root.teamToggle() }
                         }
                         // not on yet: what it does, and the switch
@@ -4227,10 +4229,10 @@ Item {
                         Hint { visible: root.teamOn && root.teamNote !== ""; text: root.teamNote }
                         LogosButton {
                             visible: root.teamOn && root.teamMsgs.length > 0
-                            compact: true; text: "✨ Draft a proposal from this chat"
+                            compact: true; text: "Draft a proposal from this chat"
                             onClicked: root.teamPropose()
                             HoverHandler { id: proposeHover }
-                            LogosToolTip {
+                            Tip {
                                 visible: proposeHover.hovered
                                 text: "Sends the chat and the document to your AI (AI chat): it proposes edits as cards you apply or dismiss. Everyone's messages go to your AI provider, and the chat is told."
                             }
@@ -4274,7 +4276,7 @@ Item {
                         spacing: 8
                         RowLayout {
                             Layout.fillWidth: true
-                            LogosText { Layout.fillWidth: true; textFormat: Text.PlainText; font.pixelSize: 15; font.weight: Theme.typography.weightBold; text: "💬 AI chat" }
+                            LogosText { Layout.fillWidth: true; textFormat: Text.PlainText; font.pixelSize: 15; font.weight: Theme.typography.weightBold; text: "AI chat" }
                             LogosButton { compact: true; text: "New chat"; enabled: root.chatMsgs.length > 0 && !root.chatBusy; onClicked: root.chatClear() }
                             LogosIconButton { iconSource: LogosIcons.close; size: 32; flat: true; Accessible.name: "Close AI chat"; onClicked: root.chatToggle() }
                         }
@@ -4382,7 +4384,7 @@ Item {
                                         height: editCol.implicitHeight + 16
                                         radius: 8
                                         color: Theme.palette.background
-                                        border.color: editCard.modelData.state === "applied" ? Theme.palette.success : editCard.modelData.state === "new" ? Theme.colors.getColor(Theme.palette.primary, 0.6) : Theme.palette.borderHairline
+                                        border.color: editCard.modelData.state === "applied" ? Theme.palette.success : Theme.palette.borderSubtle
                                         Column {
                                             id: editCol
                                             x: 8; y: 8; width: parent.width - 16
@@ -4592,13 +4594,13 @@ Item {
                 visible: !root.showSettings && root.mode === "fvdoc" && root.fvState !== null
                 Layout.fillWidth: true; Layout.fillHeight: true
                 spacing: Theme.spacing.small
+                LogosText { Layout.fillWidth: true; wrapMode: Text.WordWrap; textFormat: Text.PlainText; font.pixelSize: 22; font.weight: Theme.typography.weightBold
+                            text: root.fvState ? (root.fvState.title || "Untitled") : "" }
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: Theme.spacing.small
                     ColumnLayout {
                         Layout.fillWidth: true; spacing: 2
-                        LogosText { Layout.fillWidth: true; elide: Text.ElideRight; textFormat: Text.PlainText; font.pixelSize: 22; font.weight: Theme.typography.weightBold
-                                    text: root.fvState ? (root.fvState.title || "Untitled") : "" }
                         Hint {
                             text: !root.fvState ? "" : !root.fvState.head ? "No revision yet."
                                   : "Revision by " + root.fvName(root.fvState.head.author) + ": " + (root.fvState.head.message || "") + " · " + root.ago(root.fvState.head.at)
@@ -4606,9 +4608,9 @@ Item {
                         }
                     }
                     LogosButton { compact: true; text: root.busyWith("fvdoc") ? "Refreshing…" : "Refresh"; enabled: !root.busyWith("fvdoc"); onClicked: root.fvRefresh()
-                                  LogosToolTip { visible: parent.hovered; text: "New comments and revisions also show up by themselves, within 30 seconds." } }
+                                  Tip { visible: parent.hovered; text: "New comments and revisions also show up by themselves, within 30 seconds." } }
                     LogosButton { compact: true; text: "Copy link"; onClicked: root.copy(root.fvLink, "Review link")
-                                  LogosToolTip { visible: parent.hovered; text: "The link carries the key: whoever has it can read and comment. Hand it to agents and people you want in the review." } }
+                                  Tip { visible: parent.hovered; text: "The link carries the key: whoever has it can read and comment. Hand it to agents and people you want in the review." } }
                 }
                 Repeater {
                     model: (root.fvState && root.fvState.forks) || []
@@ -4712,7 +4714,7 @@ Item {
                                     height: thCol.implicitHeight + 16
                                     radius: 8
                                     color: Theme.palette.backgroundInset
-                                    border.color: modelData.status === "open" ? Theme.palette.primary : Theme.palette.borderSubtle
+                                    border.color: Theme.palette.borderSubtle
                                     ColumnLayout {
                                         id: thCol
                                         anchors { left: parent.left; right: parent.right; top: parent.top; margins: 8 }
