@@ -1179,14 +1179,14 @@ impl FileverseCoreModuleImpl {
     /// Register a frame-synced document and ask its group for the state, from a thread of its
     /// own (a blocking call to another module from the module's thread can deadlock). Err when
     /// the chat module can't carry frames.
-    fn frames_call(&self, id: String, convo: String, name: String) -> Result<(), String> {
+    fn frames_call(&self, id: String, convo: String, name: String, joining: bool) -> Result<(), String> {
         let dir = self.state.lock().unwrap().path("frames");
         fsync::init(dir);
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::Builder::new().name("fileverse-frames-reg".into())
-            .spawn(move || { let _ = tx.send(fsync::register(&id, &convo, fsync::FRAME_MODULE, &name)); })
+            .spawn(move || { let _ = tx.send(fsync::register(&id, &convo, fsync::FRAME_MODULE, &name, joining)); })
             .map_err(|e| e.to_string())?;
-        rx.recv_timeout(Duration::from_secs(25)).map_err(|_| "the chat module did not answer in time".to_string())?
+        rx.recv_timeout(Duration::from_secs(35)).map_err(|_| "the chat module did not answer in time".to_string())?
     }
 
     fn bind_chat(&self, draft_id: &str, convo: &str, module: &str) -> Result<(), String> {
@@ -2034,7 +2034,7 @@ impl FileverseCoreModule for FileverseCoreModuleImpl {
         // chat_module_persist with frames: the document syncs inside the group (docs/FRAMES.md)
         if module == fsync::FRAME_MODULE {
             let id = crate::frames::new_id();
-            match self.frames_call(id.clone(), convo.clone(), title.clone()) {
+            match self.frames_call(id.clone(), convo.clone(), title.clone(), false) {
                 Ok(()) => {
                     let draft_id = match self.chat_doc_draft(&title, "", &id, &convo, module) {
                         Ok(d) => d,
@@ -2086,7 +2086,7 @@ impl FileverseCoreModule for FileverseCoreModuleImpl {
         if module == fsync::FRAME_MODULE {
             let given = title.trim().chars().take(120).collect::<String>();
             let name = if given.is_empty() { "Shared document".to_string() } else { given };
-            match self.frames_call(note.clone(), convo.clone(), name.clone()) {
+            match self.frames_call(note.clone(), convo.clone(), name.clone(), true) {
                 Ok(()) => {
                     let draft_id = match self.chat_doc_draft(&name, "", &note, &convo, module) {
                         Ok(d) => d,

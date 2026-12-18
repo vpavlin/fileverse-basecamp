@@ -35,6 +35,10 @@ that works, to show the chat team.
   sent.
 - **Requests:** a member sends one on join, on the first start after a restart, and whenever
   someone else's state vector shows it is behind (at most once per 30 s).
+- **Listen first (0.24.1):** a member subscribes to `frame_received` before it sends its
+  first request (waiting up to 10 s). Frames aren't stored, so an answer that arrives before
+  the subscription is lost; 0.24.0 lost one this way in the first live test. A member that
+  joined re-asks every 10 s, up to 5 times, while its copy is still empty.
 - **Answers:**
   - A member holding edits the requester lacks waits a random 0.5–4 s. It stays quiet if
     someone else answers first (an EDITS frame with flag bit0, or any SNAPSHOT).

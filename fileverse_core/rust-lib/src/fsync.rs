@@ -48,6 +48,10 @@ struct FDoc {
     /// sender address -> last frame from them (ms)
     seen: HashMap<String, u64>,
     snapshot_busy: bool,
+    /// requests re-sent while the document is still empty (a lost answer is not stored)
+    empty_retries: u8,
+    /// joined (not created) here: an empty document means the catch-up hasn't arrived
+    joining: bool,
 }
 
 impl FDoc {
@@ -56,7 +60,7 @@ impl FDoc {
         FDoc {
             doc, convo: convo.into(), module: module.into(), name: name.into(), version: 1,
             texts: VecDeque::from([(1, text)]), pending: vec![], last_sent: None, frames_sent: 0,
-            answer: None, want_request: false, requested_at: None, seen: HashMap::new(), snapshot_busy: false,
+            answer: None, want_request: false, requested_at: None, seen: HashMap::new(), snapshot_busy: false, empty_retries: 0, joining: false,
         }
     }
 
@@ -81,6 +85,8 @@ struct Frames {
     me: String,
     listening: bool,
     worker: bool,
+    /// subscribe now (a document is waiting to send its first request)
+    hurry: bool,
     last_error: String,
 }
 
@@ -134,13 +140,24 @@ pub fn is_frame_doc(id: &str) -> bool {
 
 /// Register a document and ask the group for its state (on a new document nobody answers).
 /// The request is also the probe: an Err means this chat module can't carry frames.
-pub fn register(id: &str, convo: &str, module: &str, name: &str) -> Result<(), String> {
+pub fn register(id: &str, convo: &str, module: &str, name: &str, joining: bool) -> Result<(), String> {
     let known = with(|f| f.docs.contains_key(id));
     if !known {
         with(|f| {
             f.docs.insert(id.to_string(), FDoc::new(FrameDoc::new(), convo, module, name));
         });
     }
+    // listen before asking: an answer can come within half a second, and frames are not
+    // stored, so one that arrives before the subscription is lost
+    let start = with(|f| { f.hurry = true; !f.worker });
+    if start {
+        start_worker();
+    }
+    let t0 = Instant::now();
+    while !with(|f| f.listening) && t0.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let listening = with(|f| f.listening);
     let sv = with(|f| f.docs[id].doc.state_vector());
     if let Err(e) = send_frame(module, convo, frames::TAG_REQUEST, &frames::request(id, &sv)) {
         if !known {
@@ -153,13 +170,12 @@ pub fn register(id: &str, convo: &str, module: &str, name: &str) -> Result<(), S
             d.convo = convo.into();
             d.module = module.into();
             d.requested_at = Some(Instant::now());
+            // sent before we could hear the answer: ask again once listening
+            d.want_request = !listening;
+            d.joining = joining;
         }
         save(f, id);
     });
-    let start = with(|f| !f.worker);
-    if start {
-        start_worker();
-    }
     eprintln!("fileverse frames: doc {id} on {module}:{convo}");
     Ok(())
 }
@@ -255,10 +271,12 @@ fn worker() {
     // not at once: the runtime refuses calls to other modules during onContextReady
     let mut next_try = Instant::now() + Duration::from_secs(5);
     loop {
-        if sub.is_none() && Instant::now() >= next_try {
+        if sub.is_none() && (Instant::now() >= next_try || with(|f| f.hurry)) {
+            with(|f| f.hurry = false);
             match proxy.on("frame_received") {
                 Ok(s) => {
                     sub = Some(s);
+                    with(|f| f.listening = true);   // what register waits for
                     let me = logos_rust_sdk::LogosModuleSDK::new().plugin(FRAME_MODULE)
                         .call_json_with_timeout("get_address", &json!([]), Duration::from_secs(10)).ok()
                         .and_then(|v| chat_result(v).ok()).and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
@@ -405,6 +423,14 @@ fn tick() {
                         outs.push(Out::Frame { id: id.clone(), module: d.module.clone(), convo: d.convo.clone(), tag: frames::TAG_EDITS, payload: p });
                     }
                 }
+            }
+            // still empty 10 s after asking: the answer may have been lost; ask again (5 times)
+            let retry_empty = d.joining && d.doc.text().is_empty() && d.empty_retries < 5
+                && d.requested_at.is_some_and(|t| now.duration_since(t) >= Duration::from_secs(10));
+            if retry_empty && f.listening {
+                d.empty_retries += 1;
+                d.want_request = true;
+                d.requested_at = None;
             }
             if d.want_request && f.listening && d.requested_at.map_or(true, |t| now.duration_since(t) >= REQUEST_EVERY) {
                 d.want_request = false;
