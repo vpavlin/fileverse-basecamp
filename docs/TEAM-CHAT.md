@@ -87,6 +87,14 @@ document. It calls fileverse_core; the contract is in docs/contracts/fileverse_c
   leaves a mark there; the view opens that draft with its team chat panel, turning team chat
   on if it was off.
 
+**Since view 0.27.8 the hand-off is an intent**, so the Chat app needs no dependency on
+fileverse_core. fileverse_ui provides `chat.group.open` (`handoff: true`), with params `convo_id`
+and `chat_module` required, and `title` and `join_id` optional. Without `join_id` it calls
+open_chat_doc; with it, join_chat_doc. It then opens the draft with its team chat and answers
+`{ draftId, joinId? }`, or fails with the core's error. Any chat app can raise it. The core calls
+and the take_open_request poll stay for callers that use them; the intent handler clears the
+open mark so the draft doesn't open twice.
+
 A bound chat (`draft.chat = { convo, bound: true, module }`) is the conversation, not a group
 Fileverse runs. Fileverse reads and sends there, and never creates a group, adds members or
 starts a new one: membership belongs to the chat. If the conversation isn't on this device, or

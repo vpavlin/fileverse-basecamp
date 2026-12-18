@@ -1,5 +1,17 @@
 # What was tested, and how to repeat it
 
+## view 0.27.8: chat.group.open intent (2026-12-18)
+
+- Václav approved moving the Chat → Fileverse hand-off to an intent. fileverse_ui provides `chat.group.open` (hand-off), as jimmy specified; see docs/TEAM-CHAT.md. fileverse_core 0.23.0 is unchanged.
+- Harness, mode teamintent:
+  - a new document → open_chat_doc, answered `{draftId, joinId}`;
+  - a join ("doc:<hex>") → join_chat_doc, answered `{draftId}`;
+  - a bad conversation id → answered false with the core's error;
+  - an unrelated intent is ignored.
+  - Each success opens the draft with the bound chat.
+- Package: the manifest carries `provides: [{intent: "chat.group.open"}]`; the installed metadata.json has params and handoff. Basecamp 0.4.2 loads it with no intent diagnostics or QML errors.
+- Not checked here: Chat raising it in Basecamp (jimmy, on the Atlas test Basecamps).
+
 ## core 0.23.0 + view 0.27.7: documents opened from Logos Chat (2026-12-17)
 
 - For jimmy's "Open in Fileverse" button in a test build of the Logos Chat app (Václav's request): open_chat_doc, join_chat_doc and take_open_request. The view binds the team chat to the conversation; see docs/TEAM-CHAT.md.

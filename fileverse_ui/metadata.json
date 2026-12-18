@@ -1,7 +1,7 @@
 {
   "name": "fileverse_ui",
   "display_name": "Fileverse",
-  "version": "0.27.7",
+  "version": "0.27.8",
   "type": "ui_qml",
   "category": "productivity",
   "description": "Fileverse dDocs and dSheets in Basecamp without Fileverse servers: read share links and your own files, present docs as slides, keep copies on IPFS and Logos Storage, write and publish documents.",
@@ -15,6 +15,22 @@
     { "intent": "ai.ask" },
     { "intent": "ai.chat" },
     { "intent": "ai.session" }
+  ],
+  "provides": [
+    {
+      "intent": "chat.group.open",
+      "handoff": true,
+      "params": [
+        { "name": "convo_id", "type": "string", "required": true, "description": "The group conversation id" },
+        { "name": "chat_module", "type": "string", "required": true, "description": "The chat module that holds it, e.g. chat_module or chat_module_persist" },
+        { "name": "title", "type": "string", "required": false, "description": "A name for the document" },
+        { "name": "join_id", "type": "string", "required": false, "description": "Join the document another member opened (64 hex, or prefix:<hex>); absent = open a new one" }
+      ],
+      "result": [
+        { "name": "draftId", "type": "string", "required": true },
+        { "name": "joinId", "type": "string", "required": false }
+      ]
+    }
   ],
   "nix": {
     "packages": { "build": [], "runtime": [] },

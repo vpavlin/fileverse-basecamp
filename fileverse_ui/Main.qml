@@ -1608,13 +1608,43 @@ Item {
         interval: 2000; running: true; repeat: true; triggeredOnStart: true
         onTriggered: root.core("take_open_request", [], function (raw) {
             var r = root.j(raw)
-            if (!r || !r.ok || !r.draftId) return
-            console.log("fileverse team chat: opening " + r.draftId + " for the Logos Chat app")
-            if (!root.teamOn) root.teamEnable()
-            root.showSettings = false; root.section = "drafts"; root.chatOpen = false
-            root.refresh()
-            root.act("draft_get", [r.draftId], "", function (g) { root.editDraft(g.draft); if (!root.teamOpen) root.teamToggle() })
+            if (r && r.ok && r.draftId) root.showChatDoc(r.draftId, null)
         })
+    }
+    // Open a chat document's draft with its team chat panel; `then` runs once it is shown.
+    function showChatDoc(draftId, then) {
+        console.log("fileverse team chat: opening " + draftId + " for the Logos Chat app")
+        if (!root.teamOn) root.teamEnable()
+        root.showSettings = false; root.section = "drafts"; root.chatOpen = false
+        root.refresh()
+        root.act("draft_get", [draftId], "", function (g) {
+            root.editDraft(g.draft)
+            if (!root.teamOpen) root.teamToggle()
+            if (then) then()
+        })
+    }
+    // chat.group.open (a hand-off intent, from Logos Chat or any chat app): a shared document for
+    // a group conversation, new or the one another member opened (join_id); its team chat is
+    // that conversation. Always answered.
+    Connections {
+        target: logos
+        function onIntentRequested(requestId, intent, params, requesterName) {
+            if (intent !== "chat.group.open") return
+            var p = params || {}
+            var convo = String(p.convo_id || ""), module = String(p.chat_module || ""), title = String(p.title || ""), join = String(p.join_id || "")
+            console.log("fileverse: chat.group.open from " + requesterName + (join ? " (join)" : " (new)"))
+            var answer = function (raw) {
+                var r = root.j(raw)
+                if (!r || !r.ok || !r.draftId) { logos.respond(requestId, false, {}, (r && r.error) || "Fileverse could not open the document"); return }
+                root.core("take_open_request", [], function () {})        // shown here, not again by the poll
+                root.showChatDoc(r.draftId, null)
+                var data = { draftId: String(r.draftId) }
+                if (r.joinId) data.joinId = String(r.joinId)
+                logos.respond(requestId, true, data, "")
+            }
+            if (join) root.core("join_chat_doc", [join, convo, module, title], answer)
+            else root.core("open_chat_doc", [convo, title, module], answer)
+        }
     }
     // A draft the Logos Chat app made for one of its conversations: its chat is that conversation,
     // and the chat owns who is in it (no new groups, no adds here)
