@@ -39,6 +39,9 @@ that works, to show the chat team.
   first request (waiting up to 10 s). Frames aren't stored, so an answer that arrives before
   the subscription is lost; 0.24.0 lost one this way in the first live test. A member that
   joined re-asks every 10 s, up to 5 times, while its copy is still empty.
+- **Chat first (0.24.2):** the listener counts as ready only once chat_module_persist has an
+  address, so no request goes out before Chat is up ("conversation not found"). A snapshot is
+  skipped, and logged as skipped, when Logos Storage isn't running here.
 - **Answers:**
   - A member holding edits the requester lacks waits a random 0.5–4 s. It stays quiet if
     someone else answers first (an EDITS frame with flag bit0, or any SNAPSHOT).
@@ -69,3 +72,15 @@ that works, to show the chat team.
   in one frame.
 - **Concurrent edits:** two users editing the same spot at the same moment keep both texts,
   one after the other.
+
+## Live test (2026-12-18, jimmy-crib/vpavlin, two Basecamps on atlas, RLN on)
+
+Core 0.24.1, view 0.28.0, chat_module_persist 0.4.2-dev.3. It passed end to end:
+- the handoff created the doc;
+- edits arrived on the other side in about 1 s;
+- a late joiner's request was answered inline in about 2 s;
+- edits went back the other way in about 3 s;
+- a Storage snapshot (tag 2) was sent and received;
+- Chat showed only the two "Shared document" messages, with no frame data.
+
+The first run (0.24.0) lost the catch-up answer to the listen-before-request race fixed in 0.24.1.

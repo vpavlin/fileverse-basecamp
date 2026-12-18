@@ -270,23 +270,33 @@ fn worker() {
     let mut sub = None;
     // not at once: the runtime refuses calls to other modules during onContextReady
     let mut next_try = Instant::now() + Duration::from_secs(5);
+    let mut next_me = Instant::now();
     loop {
         if sub.is_none() && (Instant::now() >= next_try || with(|f| f.hurry)) {
             with(|f| f.hurry = false);
             match proxy.on("frame_received") {
                 Ok(s) => {
                     sub = Some(s);
-                    with(|f| f.listening = true);   // what register waits for
-                    let me = logos_rust_sdk::LogosModuleSDK::new().plugin(FRAME_MODULE)
-                        .call_json_with_timeout("get_address", &json!([]), Duration::from_secs(10)).ok()
-                        .and_then(|v| chat_result(v).ok()).and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
-                    eprintln!("fileverse frames: listening on {FRAME_MODULE} as {me}");
-                    with(|f| { f.listening = true; f.me = me; f.last_error.clear(); });
+                    next_me = Instant::now();
                 }
                 Err(e) => {
                     with(|f| f.last_error = format!("{FRAME_MODULE} is not answering ({e:?})"));
                     next_try = Instant::now() + Duration::from_secs(15);
                 }
+            }
+        }
+        // listening counts once Chat is up (it has an address): asking before that fails
+        // ("conversation not found")
+        if sub.is_some() && !with(|f| f.listening) && Instant::now() >= next_me {
+            let me = logos_rust_sdk::LogosModuleSDK::new().plugin(FRAME_MODULE)
+                .call_json_with_timeout("get_address", &json!([]), Duration::from_secs(10)).ok()
+                .and_then(|v| chat_result(v).ok()).and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+            if me.is_empty() {
+                with(|f| f.last_error = "waiting for Logos Chat to start".into());
+                next_me = Instant::now() + Duration::from_secs(3);
+            } else {
+                eprintln!("fileverse frames: listening on {FRAME_MODULE} as {me}");
+                with(|f| { f.listening = true; f.me = me; f.last_error.clear(); });
             }
         }
         if let Some(s) = &sub {
@@ -473,6 +483,11 @@ fn tmp_dir() -> PathBuf {
 /// Seal the document's state with a fresh key, upload it to Logos Storage, send SNAPSHOT.
 fn send_snapshot(id: &str) -> Result<String, String> {
     let (state, sv, module, convo) = with(|f| f.docs.get(id).map(|d| (d.doc.state(), d.doc.state_vector(), d.module.clone(), d.convo.clone()))).ok_or("no such document")?;
+    // no Logos Storage running here: skip (an upload would fail with "Invalid arguments")
+    let st = super::storage_module::StorageModuleClient::new();
+    if unwrap_result(st.peer_id_with_timeout(Duration::from_secs(5)), "Logos Storage").is_err() {
+        return Err("skipped: Logos Storage is not running on this Basecamp".into());
+    }
     let (sealed, key) = frames::seal(&state);
     let tmp = tmp_dir();
     std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
