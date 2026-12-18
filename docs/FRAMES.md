@@ -49,6 +49,12 @@ that works, to show the chat team.
     when that part is over 90 KiB.
 - **Snapshots:** sent after a document's first edits frame (so the Storage path runs early)
   and then every 100 frames.
+- **Presence (0.24.3):** a member counts as "here" for 10 minutes after any frame from them,
+  whatever its tag. A document open in the editor sends a catch-up request on opening and then
+  every 4 minutes, so an idle reader stays "here". The request also fetches anything missed,
+  deletions included. Cost: one RLN message per open document every 4 minutes. In 0.24.2,
+  on a network that delivered frames late and in bursts, both sides showed "only you here"
+  once a burst was over 5 minutes old.
 - **Access:** a frame counts only when it arrives in the document's own group (`convo_id`).
 
 ## How the view sees it

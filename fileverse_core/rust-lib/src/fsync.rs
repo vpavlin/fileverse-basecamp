@@ -28,7 +28,12 @@ const SEND_EVERY: Duration = Duration::from_secs(3);
 /// Then a SNAPSHOT to Logos Storage after the first edits and every this many frames.
 const SNAPSHOT_EVERY: u32 = 100;
 const REQUEST_EVERY: Duration = Duration::from_secs(30);
-const ONLINE_FOR_MS: u64 = 5 * 60 * 1000;
+/// A member counts as here for this long after any frame from them (frames can arrive minutes
+/// late and in bursts)...
+const ONLINE_FOR_MS: u64 = 10 * 60 * 1000;
+/// ...and a document open in the editor says so this often: a catch-up request, which also
+/// fetches anything missed (deletions included, through the answer). One RLN message.
+const BEACON_EVERY: Duration = Duration::from_secs(4 * 60);
 
 struct FDoc {
     doc: FrameDoc,
@@ -52,6 +57,8 @@ struct FDoc {
     empty_retries: u8,
     /// joined (not created) here: an empty document means the catch-up hasn't arrived
     joining: bool,
+    /// the view last polled this document (it polls about every 300 ms while it's open)
+    viewed: Option<Instant>,
 }
 
 impl FDoc {
@@ -60,7 +67,7 @@ impl FDoc {
         FDoc {
             doc, convo: convo.into(), module: module.into(), name: name.into(), version: 1,
             texts: VecDeque::from([(1, text)]), pending: vec![], last_sent: None, frames_sent: 0,
-            answer: None, want_request: false, requested_at: None, seen: HashMap::new(), snapshot_busy: false, empty_retries: 0, joining: false,
+            answer: None, want_request: false, requested_at: None, seen: HashMap::new(), snapshot_busy: false, empty_retries: 0, joining: false, viewed: None,
         }
     }
 
@@ -187,6 +194,10 @@ pub fn state(id: &str) -> Value {
         let listening = f.listening;
         let last_error = f.last_error.clone();
         let Some(d) = f.docs.get_mut(id) else { return json!({ "ok": false, "error": "no such document" }) };
+        if d.viewed.map_or(true, |t| t.elapsed() > Duration::from_secs(30)) {
+            d.want_request = true;   // just opened: say so, and catch up
+        }
+        d.viewed = Some(Instant::now());
         let now = now_ms();
         let online: Vec<&String> = d.seen.iter().filter(|(_, t)| now.saturating_sub(**t) < ONLINE_FOR_MS).map(|(a, _)| a).collect();
         let n = online.len();
@@ -441,6 +452,10 @@ fn tick() {
                 d.empty_retries += 1;
                 d.want_request = true;
                 d.requested_at = None;
+            }
+            let open = d.viewed.is_some_and(|t| now.duration_since(t) < Duration::from_secs(10));
+            if open && d.requested_at.is_some_and(|t| now.duration_since(t) >= BEACON_EVERY) {
+                d.want_request = true;
             }
             if d.want_request && f.listening && d.requested_at.map_or(true, |t| now.duration_since(t) >= REQUEST_EVERY) {
                 d.want_request = false;
