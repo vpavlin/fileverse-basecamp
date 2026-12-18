@@ -1,5 +1,11 @@
 # What was tested, and how to repeat it
 
+## core 0.23.1 + view 0.27.9: three-platform releases of 0.23.0 / 0.27.8 (2026-12-18)
+
+- Václav's rule: no Basecamp version without linux-arm64. The publisher can't re-sign a version already on lan03, so the multi-platform builds take the next patch.
+- view 0.27.9 = 0.27.8 on linux-amd64 + linux-arm64 + darwin-arm64. View-only, so the variants were added with `lgx add` from the amd64 files; they are identical, and Main.qml matches the source.
+- core 0.23.1 = 0.23.0 with no code change. arm64 and darwin come from CI (tags arm64-0.23.1, darwin-0.23.1), then lgx-merge-platforms.
+
 ## view 0.27.8: chat.group.open intent (2026-12-18)
 
 - Václav approved moving the Chat → Fileverse hand-off to an intent. fileverse_ui provides `chat.group.open` (hand-off), as jimmy specified; see docs/TEAM-CHAT.md. fileverse_core 0.23.0 is unchanged.
