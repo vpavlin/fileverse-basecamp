@@ -37,6 +37,9 @@ use crate::node::{self, Node};
 use crate::{b64, doc, md, pin, publish, review, rich, viewer};
 use sha2::{Digest, Sha256};
 
+#[path = "fsync.rs"]
+mod fsync;
+
 pub trait FileverseCoreModule: Send + Sync + 'static {
     /// Start opening a document by URL (share link, fvown://, fvbc://). Returns `{ ok, jobId }`.
     fn open(&self, url: String) -> String;
@@ -1173,6 +1176,19 @@ impl FileverseCoreModuleImpl {
         Ok(id)
     }
 
+    /// Register a frame-synced document and ask its group for the state, from a thread of its
+    /// own (a blocking call to another module from the module's thread can deadlock). Err when
+    /// the chat module can't carry frames.
+    fn frames_call(&self, id: String, convo: String, name: String) -> Result<(), String> {
+        let dir = self.state.lock().unwrap().path("frames");
+        fsync::init(dir);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::Builder::new().name("fileverse-frames-reg".into())
+            .spawn(move || { let _ = tx.send(fsync::register(&id, &convo, fsync::FRAME_MODULE, &name)); })
+            .map_err(|e| e.to_string())?;
+        rx.recv_timeout(Duration::from_secs(25)).map_err(|_| "the chat module did not answer in time".to_string())?
+    }
+
     fn bind_chat(&self, draft_id: &str, convo: &str, module: &str) -> Result<(), String> {
         let (p, mut d) = self.load_draft(draft_id)?;
         d["chat"] = json!({ "convo": convo, "since": now_ms(), "bound": true, "module": module });
@@ -1252,6 +1268,9 @@ impl FileverseCoreModule for FileverseCoreModuleImpl {
         let mut s = self.state.lock().unwrap();
         s.dir = Some(dir.clone());
         s.load(&dir);
+        drop(s);
+        // frame-synced chat documents (docs/FRAMES.md): load them and listen for their group
+        fsync::init(Some(dir.join("frames")));
     }
 
     fn open(&self, url: String) -> String {
@@ -1920,6 +1939,18 @@ impl FileverseCoreModule for FileverseCoreModuleImpl {
             Ok(v @ Value::Array(_)) => v,
             _ => return err("arguments must be a JSON array"),
         };
+        // a frame-synced chat document (docs/FRAMES.md) answers here, in reflection_core's shapes
+        let doc = args[0].as_str().unwrap_or("").to_string();
+        if !doc.is_empty() && fsync::is_frame_doc(&doc) {
+            let s = |i: usize| args[i].as_str().unwrap_or("").to_string();
+            return match method.as_str() {
+                "state" => fsync::state(&doc),
+                "set_text" => fsync::set_text(&doc, &s(1), &s(2)),
+                "set_cursor" | "set_chat_address" => json!({ "ok": true, "changed": false }),
+                _ => json!({ "ok": false, "error": format!("{method} is not available for a document synced in its chat group") }),
+            }
+            .to_string();
+        }
         // Not from the module's own thread (a blocking call between modules there can
         // deadlock): a short-lived thread makes it, this one waits for the answer.
         let (tx, rx) = std::sync::mpsc::channel();
@@ -2000,6 +2031,21 @@ impl FileverseCoreModule for FileverseCoreModuleImpl {
             Err(e) => return err(e),
         };
         let title = if title.trim().is_empty() { "Chat notes".to_string() } else { title.trim().chars().take(120).collect() };
+        // chat_module_persist with frames: the document syncs inside the group (docs/FRAMES.md)
+        if module == fsync::FRAME_MODULE {
+            let id = crate::frames::new_id();
+            match self.frames_call(id.clone(), convo.clone(), title.clone()) {
+                Ok(()) => {
+                    let draft_id = match self.chat_doc_draft(&title, "", &id, &convo, module) {
+                        Ok(d) => d,
+                        Err(e) => return err(e),
+                    };
+                    eprintln!("fileverse_core: open_chat_doc: draft {draft_id}, frame doc {id}, chat {module}:{convo}");
+                    return json!({ "ok": true, "draftId": draft_id, "joinId": id, "engine": "frames" }).to_string();
+                }
+                Err(e) => eprintln!("fileverse_core: open_chat_doc: no frames ({e}), using Reflection"),
+            }
+        }
         let r: Value = serde_json::from_str(&self.reflection_call("create_document".into(), json!([title]).to_string())).unwrap_or(Value::Null);
         let note = match r["id"].as_str() {
             Some(id) if r["ok"].as_bool() != Some(false) => id.to_string(),
@@ -2036,6 +2082,21 @@ impl FileverseCoreModule for FileverseCoreModuleImpl {
             }
             *open_request().lock().unwrap() = id.clone();
             return json!({ "ok": true, "draftId": id }).to_string();
+        }
+        if module == fsync::FRAME_MODULE {
+            let given = title.trim().chars().take(120).collect::<String>();
+            let name = if given.is_empty() { "Shared document".to_string() } else { given };
+            match self.frames_call(note.clone(), convo.clone(), name.clone()) {
+                Ok(()) => {
+                    let draft_id = match self.chat_doc_draft(&name, "", &note, &convo, module) {
+                        Ok(d) => d,
+                        Err(e) => return err(e),
+                    };
+                    eprintln!("fileverse_core: join_chat_doc: draft {draft_id}, frame doc {note}, chat {module}:{convo}");
+                    return json!({ "ok": true, "draftId": draft_id, "engine": "frames" }).to_string();
+                }
+                Err(e) => eprintln!("fileverse_core: join_chat_doc: no frames ({e}), using Reflection"),
+            }
         }
         let j: Value = serde_json::from_str(&self.reflection_call("join_document".into(), json!([note]).to_string())).unwrap_or(Value::Null);
         if j["ok"].as_bool() != Some(true) {

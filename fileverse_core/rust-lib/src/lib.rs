@@ -14,6 +14,7 @@ pub mod chain;
 pub mod crypto;
 pub mod diagram;
 pub mod doc;
+pub mod frames;
 pub mod ipfs;
 pub mod md;
 pub mod publish;

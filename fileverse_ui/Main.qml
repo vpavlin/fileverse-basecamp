@@ -387,7 +387,7 @@ Item {
             peers.push({ id: a, name: String(a).substring(0, 6), color: root.colorOf(a), online: true,
                          caret: cur ? md.at(cur.pos) : null, anchor: cur ? md.at(cur.anchor) : null })
         })
-        return { ok: true, shared: true, engine: "reflection", id: c.id, name: c.name || "", networks: root.networksOf(r), networkStatus: r.networkStatus || null, delivery: c.delivery || null, version: String(c.version), text: md.text,
+        return { ok: true, shared: true, engine: r.engine === "frames" ? "frames" : "reflection", id: c.id, name: c.name || "", networks: root.networksOf(r), networkStatus: r.networkStatus || null, delivery: c.delivery || null, version: String(c.version), text: md.text,
                  peers: peers, transport: r.transport, joined: true, chatPeers: root.teamPresenceOf(c),
                  me: { id: r.me, name: "you", speed: "live", shareCursor: !!(r.settings && r.settings.shareCursor) } }
     }
@@ -3893,13 +3893,15 @@ Item {
                         }
                         Chip {
                             visible: root.isShared
-                            text: "shared · " + root.networksLabel(root.collab.networks)
+                            text: "shared · " + (root.collab.engine === "frames" ? "chat group" : root.networksLabel(root.collab.networks))
                                   + (root.collabOnline.length === 0 ? " · only you here" : (" · " + (root.collabOnline.length + 1) + " here"))
                             tint: root.collab.transport && root.collab.transport.connected ? Theme.palette.success : Theme.palette.warning
                             HoverHandler { id: shareHover }
                             Tip {
                                 visible: shareHover.hovered
-                                text: "Shared through Reflection on " + root.networksLabel(root.collab.networks) + ". It also opens in the Reflection app."
+                                text: (root.collab.engine === "frames"
+                                      ? "Synced inside its chat group, end-to-end encrypted: the group's members can read and edit it, nobody else."
+                                      : "Shared through Reflection on " + root.networksLabel(root.collab.networks) + ". It also opens in the Reflection app.")
                                       + (root.networkStatusText(root.collab.networkStatus) !== "" ? " " + root.networkStatusText(root.collab.networkStatus)
                                       : (root.collab.transport && root.collab.transport.status ? " " + root.collab.transport.status : ""))
                             }
