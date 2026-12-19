@@ -19,6 +19,7 @@ import QtQuick.Dialogs
 import Logos.Theme
 import Logos.Controls
 import Logos.Icons
+import Logos.Layouts
 
 Item {
     id: root
@@ -89,9 +90,22 @@ Item {
     property int sheetIndex: 0
     property bool showDetails: false
     property bool showSettings: false
+    // ── width: a half-screen Basecamp window is the normal case ──
+    // below `narrow` the sidebar becomes a full-width menu behind a Menu button (list/detail);
+    // below `compact` the side panels (AI chat, team chat) take the editor's place while open
+    readonly property bool narrow: root.width < 840          // Theme.windowClass: tablet and phone
+    readonly property bool compact: root.width < 1100
+    property bool navOpen: false
+    // narrow, with a side panel open in the editor's place: the user looks at the document
+    // (the panel stays open, the AI chat session too)
+    property bool peekDoc: false
+    readonly property real sideW: root.narrow ? root.width : 240
+    // 840–1179: the Library steps aside while a side panel is open (240 + 560 + 320 needs 1180)
+    readonly property bool panelShown: root.mode === "edit" && (root.chatOpen || (root.teamOpen && root.isShared))
+    onSectionChanged: root.navOpen = false
     // the networks setting is reflection_core's: read it when Settings opens (not while a
     // note is open: asking for no note would make reflection_core treat it as closed)
-    onShowSettingsChanged: if (root.showSettings && !(root.mode === "edit" && root.viaReflection)) root.probeReflection()
+    onShowSettingsChanged: { root.navOpen = false; if (root.showSettings && !(root.mode === "edit" && root.viaReflection)) root.probeReflection() }
     property var node: ({ reachable: false })
     property var storage: ({ available: false })
     property string portal: ""
@@ -290,7 +304,7 @@ Item {
     readonly property bool isShared: !!(root.draft && root.collab && root.collab.shared)
     readonly property var collabOnline: (root.collab.peers || []).filter(function (p) { return p.online })
     // Settings hides the other pages, so going to one closes it
-    onModeChanged: { root.showSettings = false; root.collabActivate() }
+    onModeChanged: { root.showSettings = false; root.navOpen = false; root.collabActivate() }
     // ── Reflection notes: a draft linked to one is edited through reflection_core (Loro,
     // Logos Delivery or p2panda), the same note Reflection's own apps edit ──
     readonly property string noteId: root.draft && root.draft.reflection && root.draft.reflection.id ? String(root.draft.reflection.id) : ""
@@ -1331,6 +1345,7 @@ Item {
     // two adds in one epoch drop one). See docs/TEAM-CHAT.md. ──
     readonly property bool teamOn: !!(root.snap && root.snap.prefs && root.snap.prefs.teamChat)
     property bool teamOpen: false
+    onTeamOpenChanged: root.peekDoc = false
     property var teamMod: ({ checked: false, available: false, inited: false, state: "", address: "", error: "" })
     property string teamConvo: ""            // the live group of the open draft
     property string teamHistory: ""          // an older group of it, readable only (after a restart)
@@ -1805,6 +1820,14 @@ Item {
             root.fvRefresh()
         })
     }
+    // Accept a suggestion and apply it in a new revision: one decision, said in one button
+    // (review F19; before, "Apply" and "Accept" sat side by side and read as synonyms)
+    function fvAcceptApply(id, reason) {
+        root.startJob("fvdoc_apply", [root.fvLink, JSON.stringify([id]), ""], "fvpost", function (r) {
+            if (!r.counted) { root.fail("Not applied: your role (" + root.fvRole + ") may not write revisions in this document."); root.fvRefresh(); return }
+            root.fvPost({ type: "decide", to: id, verdict: "accepted", reason: reason }, "Accepted and applied")
+        })
+    }
     function fvApply(ids) {
         root.startJob("fvdoc_apply", [root.fvLink, JSON.stringify(ids), ""], "fvpost", function (r) {
             if (r.counted) root.say("Applied in a new revision")
@@ -2216,6 +2239,7 @@ Item {
     // changed lines. The AI proposes edits as FIND/REPLACE blocks; each shows as a card
     // the user applies or dismisses. Nothing changes in the document by itself.
     property bool chatOpen: false
+    onChatOpenChanged: root.peekDoc = false
     property bool chatBusy: false
     property string chatDraftId: ""
     property var chatMsgs: []        // { role: user|assistant|doc|note, text, raw?, edits?, full?, omitted?, model?, privacy? }
@@ -2900,6 +2924,12 @@ Item {
         LogosText { id: chipText; anchors.centerIn: parent; textFormat: Text.PlainText; font.pixelSize: 11; font.weight: Theme.typography.weightMedium; color: chip.tint; text: chip.text }
     }
     // A list row: kind tile, title, one line of detail, status chips, optional remove.
+    // A menu item that takes no room while hidden (a Menu keeps hidden items' space).
+    component MItem: LogosMenuItem {
+        property bool shown: true
+        visible: shown
+        height: shown ? implicitHeight : 0
+    }
     component FileRow: Rectangle {
         id: fr
         property string title: ""
@@ -2927,6 +2957,8 @@ Item {
             KindTile { kind: fr.kind; layout: fr.layout; size: fr.compact ? 26 : 32; opacity: fr.dim ? 0.5 : 1 }
             ColumnLayout {
                 Layout.fillWidth: true
+                Layout.preferredWidth: 0
+                Layout.minimumWidth: 60
                 spacing: 1
                 LogosText {
                     Layout.fillWidth: true; elide: Text.ElideRight; textFormat: Text.PlainText
@@ -2942,7 +2974,8 @@ Item {
                 }
             }
             Repeater {
-                model: fr.compact ? [] : fr.chips
+                // fewer badges on a narrow row: the title stays readable
+                model: fr.compact ? [] : fr.chips.slice(0, fr.width < 420 ? 0 : fr.width < 600 ? 1 : fr.chips.length)
                 Chip { text: modelData[0]; tint: modelData[1] }
             }
             LogosIconButton {
@@ -2990,12 +3023,16 @@ Item {
         property color tint: Theme.palette.primary
         signal clicked()
         Layout.fillWidth: true
-        Layout.preferredHeight: 150
+        Layout.minimumWidth: 0
+        Layout.preferredWidth: 0
+        Layout.preferredHeight: Math.max(150, acCol.implicitHeight + 36)
+        Layout.fillHeight: true
         radius: Theme.spacing.radiusXlarge
         color: acMouse.containsMouse ? Theme.palette.surface : Theme.palette.backgroundSecondary
         border.color: acMouse.containsMouse ? Theme.colors.getColor(ac.tint, 0.5) : Theme.palette.borderHairline
         MouseArea { id: acMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: ac.clicked() }
         ColumnLayout {
+            id: acCol
             anchors.fill: parent; anchors.margins: 18; spacing: 8
             Rectangle {
                 Layout.preferredWidth: 36; Layout.preferredHeight: 36; radius: Theme.spacing.radiusLarge
@@ -3070,7 +3107,8 @@ Item {
 
         // ── sidebar ──
         Rectangle {
-            Layout.preferredWidth: 280
+            visible: root.narrow ? root.navOpen : !(root.panelShown && root.width < 1180)
+            Layout.preferredWidth: root.sideW
             Layout.fillHeight: true
             color: Theme.palette.backgroundSecondary
             Rectangle { anchors.right: parent.right; width: 1; height: parent.height; color: Theme.palette.borderHairline }
@@ -3080,8 +3118,10 @@ Item {
                 anchors.margins: Theme.spacing.large
                 spacing: Theme.spacing.small
 
-                // brand
+                // brand: only as the Library page's header when narrow (Basecamp's tab already
+                // names the app, review F12)
                 RowLayout {
+                    visible: root.narrow
                     Layout.fillWidth: true
                     Layout.bottomMargin: Theme.spacing.small
                     spacing: 10
@@ -3098,6 +3138,7 @@ Item {
                         spacing: 0
                         LogosText { textFormat: Text.PlainText; font.pixelSize: 16; font.weight: Theme.typography.weightBold; text: "Fileverse" }
                     }
+                    LogosButton { visible: root.narrow; compact: true; text: "Back"; onClicked: root.navOpen = false }
                 }
 
                 NavItem { label: "Recent"; icon: LogosIcons.list; count: (root.snap.recent || []).length; active: root.section === "recent"; onClicked: root.section = "recent" }
@@ -3130,7 +3171,7 @@ Item {
                     LogosScrollView {
                         Layout.fillWidth: true; Layout.fillHeight: true; clip: true
                         ColumnLayout {
-                            width: 248; spacing: 2
+                            width: root.sideW - 2 * Theme.spacing.large; spacing: 2
                             Repeater {
                                 model: root.snap.recent || []
                                 FileRow {
@@ -3162,7 +3203,7 @@ Item {
                     LogosScrollView {
                         Layout.fillWidth: true; Layout.fillHeight: true; clip: true
                         ColumnLayout {
-                            width: 248; spacing: 2
+                            width: root.sideW - 2 * Theme.spacing.large; spacing: 2
                             Repeater {
                                 model: root.snap.portals || []
                                 FileRow {
@@ -3192,7 +3233,7 @@ Item {
                     LogosScrollView {
                         Layout.fillWidth: true; Layout.fillHeight: true; clip: true
                         ColumnLayout {
-                            width: 248; spacing: 2
+                            width: root.sideW - 2 * Theme.spacing.large; spacing: 2
                             LogosButton { Layout.fillWidth: true; compact: true; variant: root.mode === "edit" || root.mode === "doc" || root.mode === "fvdoc" ? LogosButton.Variant.Secondary : LogosButton.Variant.Primary; text: "New document"; onClicked: root.newDraft("Untitled", "# Untitled\n\n", "") }
                             LogosButton { Layout.fillWidth: true; Layout.bottomMargin: 6; compact: true; text: root.joinOpen ? "Cancel" : "Join a shared document…"; onClicked: { root.joinOpen = !root.joinOpen; if (root.joinOpen && !(root.mode === "edit" && root.viaReflection)) root.probeReflection() } }
                             ColumnLayout {
@@ -3274,13 +3315,28 @@ Item {
         ColumnLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
+            // takes the width that is left, never more: its rows wrap or elide instead of
+            // pushing the pane past the window's edge (a half-screen Basecamp window)
+            Layout.minimumWidth: 0
+            Layout.preferredWidth: 0
+            clip: true
+            visible: !(root.narrow && root.navOpen)
+
+            RowLayout {
+                visible: root.narrow
+                Layout.fillWidth: true
+                spacing: Theme.spacing.small
+                LogosButton { compact: true; text: "‹ Library"; onClicked: root.navOpen = true }
+                LogosText { Layout.fillWidth: true; elide: Text.ElideRight; textFormat: Text.PlainText; font.pixelSize: 13; color: Theme.palette.textSecondary
+                            text: root.showSettings ? "Settings" : root.section === "files" ? "My files" : root.section === "drafts" ? "Local" : "Recent" }
+            }
             Layout.margins: Theme.spacing.xlarge
             spacing: Theme.spacing.large
 
             // open bar
             RowLayout {
                 Layout.fillWidth: true
-                visible: root.mode !== "edit"
+                visible: root.mode !== "edit" && !root.showSettings
                 spacing: Theme.spacing.small
                 Field {
                     id: linkField
@@ -3311,6 +3367,8 @@ Item {
                 id: settingsScroll
                 visible: root.showSettings
                 Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Layout.preferredWidth: 0
                 Layout.preferredHeight: settingsCard.implicitHeight
                 Layout.maximumHeight: Math.max(200, root.height - 150)
                 contentWidth: availableWidth
@@ -3332,7 +3390,7 @@ Item {
                         Caption { text: "PAPER"; Layout.topMargin: 4 }
                         Hint { text: "The colours documents are read and written in (the editors, the preview, documents and slides). The rest of the app keeps Basecamp's colours." }
                         LogosSegmentedControl {
-                             Layout.preferredWidth: implicitWidth + 32   // the chosen bold label is elided at implicitWidth (DS master, 2026-12)
+                             Layout.preferredWidth: implicitWidth + 32; Layout.maximumWidth: implicitWidth + 32; Layout.fillWidth: true; Layout.minimumWidth: 0   // the chosen bold label is elided at implicitWidth (DS master, 2026-12); shrinks in a narrow window
                             readonly property var opts: [{ k: "basecamp", t: "Basecamp" }, { k: "light", t: "Light" }, { k: "dark", t: "Dark" }]
                             model: opts.map(function (o) { return o.t })
                             currentIndex: opts.findIndex(function (o) { return root.paper === o.k })
@@ -3345,7 +3403,7 @@ Item {
                                   : "Shared documents go over " + root.networksLabel(root.reflSyncMode === "p2panda" ? "p2panda" : "logos") + ". To choose the network here, update Reflection."
                         }
                         LogosSegmentedControl {
-                             Layout.preferredWidth: implicitWidth + 32   // the chosen bold label is elided at implicitWidth (DS master, 2026-12)
+                             Layout.preferredWidth: implicitWidth + 32; Layout.maximumWidth: implicitWidth + 32; Layout.fillWidth: true; Layout.minimumWidth: 0   // the chosen bold label is elided at implicitWidth (DS master, 2026-12); shrinks in a narrow window
                             visible: root.networksSettable
                             readonly property var opts: [{ k: "logos", t: "Logos" }, { k: "p2panda", t: "p2panda" }, { k: "both", t: "Both" }]
                             model: opts.map(function (o) { return o.t })
@@ -3440,7 +3498,7 @@ Item {
                         Caption { text: "IPFS NODE"; Layout.topMargin: 8 }
                         Hint { text: "A running IPFS node takes part in the IPFS network and uses bandwidth. Documents also open without it (public gateways and Logos Storage). Off: never started; publishing then goes to Logos Storage only. When needed: started for Keep on my IPFS, Back up and Publish, and stopped 10 minutes after. Always on: started whenever Fileverse runs." }
                         LogosSegmentedControl {
-                             Layout.preferredWidth: implicitWidth + 32   // the chosen bold label is elided at implicitWidth (DS master, 2026-12)
+                             Layout.preferredWidth: implicitWidth + 32; Layout.maximumWidth: implicitWidth + 32; Layout.fillWidth: true; Layout.minimumWidth: 0   // the chosen bold label is elided at implicitWidth (DS master, 2026-12); shrinks in a narrow window
                             readonly property var opts: [{ k: "off", t: "Off" }, { k: "needed", t: "When needed" }, { k: "always", t: "Always on" }]
                             model: opts.map(function (o) { return o.t })
                             currentIndex: opts.findIndex(function (o) { return root.ipfsMode === o.k })
@@ -3499,12 +3557,13 @@ Item {
                 Layout.fillWidth: true
                 Layout.topMargin: Theme.spacing.xlarge
                 spacing: Theme.spacing.medium
-                LogosText { textFormat: Text.PlainText; font.pixelSize: Theme.typography.titleText; font.weight: Theme.typography.weightBold; text: "Your documents, without the server" }
+                LogosText { Layout.fillWidth: true; wrapMode: Text.WordWrap; textFormat: Text.PlainText; font.pixelSize: Theme.typography.titleText; font.weight: Theme.typography.weightBold; text: "Your documents, without the server" }
                 Hint { font.pixelSize: Theme.typography.primaryText; text: "Read dDocs and dSheets straight from Gnosis and IPFS, keep copies on your own node and in Logos Storage, and write your own. Keys never leave this device." }
-                RowLayout {
+                GridLayout {
                     Layout.fillWidth: true
                     Layout.topMargin: Theme.spacing.medium
-                    spacing: Theme.spacing.medium
+                    columns: width > 720 ? 3 : (width > 440 ? 2 : 1)
+                    columnSpacing: Theme.spacing.medium; rowSpacing: Theme.spacing.medium
                     ActionCard { title: "Open a share link"; icon: LogosIcons.search; text: "Paste a link above. It is decrypted here; every block is hash-checked."; onClicked: linkField.forceActiveFocus() }
                     ActionCard { title: "Your files"; icon: LogosIcons.pages; tint: Theme.palette.success; text: "Import your dDocs backup key to list, open and back up your whole portal."; onClicked: { root.section = "files"; root.mode = (root.snap.portals || []).length ? root.mode : "import"; if ((root.snap.portals || []).length) root.showPortal(root.snap.portals[0].portal) } }
                     ActionCard { title: "Write a document"; icon: LogosIcons.copy; tint: Theme.palette.info; text: "Markdown with a live preview, presentable as slides, published to IPFS and Logos Storage."; onClicked: { root.section = "drafts"; root.newDraft("Untitled", "# Untitled\n\n", "") } }
@@ -3547,13 +3606,17 @@ Item {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 spacing: Theme.spacing.medium
-                RowLayout {
+                GridLayout {
                     Layout.fillWidth: true
-                    spacing: Theme.spacing.medium
+                    columns: width < 600 ? 1 : 2
+                    columnSpacing: Theme.spacing.medium; rowSpacing: Theme.spacing.small
                     ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 0
                         spacing: 4
                         LogosText { text: "My files"; font.pixelSize: Theme.typography.panelTitleText; font.weight: Theme.typography.weightBold; textFormat: Text.PlainText }
                         RowLayout {
+                            Layout.fillWidth: true
                             spacing: 6
                             Chip {
                                 visible: root.portal !== ""
@@ -3562,7 +3625,8 @@ Item {
                                 MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.copy(root.portal, "Portal address") }
                             }
                             Hint {
-                                Layout.fillWidth: false
+                                Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
                                 text: root.portal === "" ? ((root.snap.drafts || []).length + " local documents")
                                       : root.portalError !== "" && root.portalFiles.length === 0 ? "Could not read this portal."
                                       : (root.portalFiles.length + " from Fileverse · " + (root.snap.drafts || []).length + " local · "
@@ -3571,7 +3635,8 @@ Item {
                             }
                         }
                     }
-                    Item { Layout.fillWidth: true }
+                    Row {
+                    spacing: Theme.spacing.small
                     LogosButton {
                         visible: root.portal === ""
                         compact: true
@@ -3593,12 +3658,14 @@ Item {
                         text: root.busyWith("backup") ? ("Backing up… " + (root.progressOf("backup") || root.elapsed("backup") + "s")) : "Back up everything"
                         onClicked: root.backupPortal()
                     }
+                    }
                 }
-                RowLayout {
+                GridLayout {
                     Layout.fillWidth: true
-                    spacing: 6
+                    columns: width < 600 ? 1 : 2
+                    columnSpacing: 6; rowSpacing: 6
                     LogosSegmentedControl {
-                         Layout.preferredWidth: implicitWidth + 32   // the chosen bold label is elided at implicitWidth (DS master, 2026-12)
+                         Layout.preferredWidth: implicitWidth + 32; Layout.maximumWidth: implicitWidth + 32; Layout.fillWidth: true; Layout.minimumWidth: 0   // the chosen bold label is elided at implicitWidth (DS master, 2026-12); shrinks in a narrow window
                         readonly property var opts: [{ k: "all", t: "All" }, { k: "fileverse", t: "Fileverse" }, { k: "local", t: "Local" }, { k: "shared", t: "Shared" }]
                         model: opts.map(function (o) { return o.t })
                         currentIndex: opts.findIndex(function (o) { return root.filesKind === o.k })
@@ -3682,7 +3749,7 @@ Item {
                 LogosButton { visible: root.coreSlides.length > 0; compact: true; text: "Present"; onClicked: root.present() }
                 LogosButton { visible: root.docDraftId !== ""; compact: true; variant: LogosButton.Variant.Primary; text: "Edit"; onClicked: { root.section = "drafts"; root.openDraft(root.docDraftId) } }
                 LogosButton { visible: root.docDraftId === "" && root.docCopyId !== ""; compact: true; text: "Edit my copy"; onClicked: { root.section = "drafts"; root.openDraft(root.docCopyId) } }
-                LogosButton { visible: root.docv && root.docv.markdown !== undefined && root.docDraftId === ""; compact: true; text: root.docCopyId !== "" ? "New copy" : "Edit a copy"; onClicked: root.newDraft(root.docv.title || "Untitled", root.docv.markdownBody !== undefined ? root.docv.markdownBody : root.docv.markdown, root.docUrl) }
+                LogosButton { visible: root.docv && root.docv.markdown !== undefined && root.docDraftId === ""; compact: true; variant: LogosButton.Variant.Primary; text: root.docCopyId !== "" ? "New copy" : "Edit a copy"; onClicked: root.newDraft(root.docv.title || "Untitled", root.docv.markdownBody !== undefined ? root.docv.markdownBody : root.docv.markdown, root.docUrl) }
                 LogosButton {
                     visible: root.ipfsUsable && !root.kept
                     compact: true
@@ -3735,85 +3802,178 @@ Item {
 
             // editor, with the AI chat beside it
             RowLayout {
+                id: editRow
                 visible: !root.showSettings && (root.mode === "edit" && root.draft !== null)
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 spacing: Theme.spacing.medium
+                // a side panel shrinks with the window; when the editor would be left too
+                // narrow to use, the open panel takes its place (close it to get back)
+                readonly property bool panelOpen: root.chatOpen || (root.teamOpen && root.isShared)
+                readonly property bool panelOnly: panelOpen && root.narrow
+                readonly property real panelW: 320                 // Theme.layouts.sidePanel.width
                 // editor
                 ColumnLayout {
+                    visible: !editRow.panelOnly || root.peekDoc
                     Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    Layout.preferredWidth: 0
                     Layout.fillHeight: true
                     spacing: Theme.spacing.small
-                    Field {
-                        id: titleField
-                        Layout.fillWidth: true
-                        font.pixelSize: 22
-                        font.weight: Theme.typography.weightBold
-                        placeholderText: "Title"
-                        background: Item {}
-                        onTextEdited: { root.draftDirty = true; previewTimer.restart() }
-                        // a title set by opening a document shows from its start when the field is narrow
-                        onTextChanged: if (!activeFocus) cursorPosition = 0
-                        // Tab or Enter in the title goes on into the text (not to the buttons)
-                        Keys.onTabPressed: function (e) { root.focusEditor(); e.accepted = true }
-                        Keys.onReturnPressed: function (e) { root.focusEditor(); e.accepted = true }
-                        Keys.onEnterPressed: function (e) { root.focusEditor(); e.accepted = true }
-                    }
+                    // row 1: the title, and the Primary, which never folds away (review F17)
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: Theme.spacing.small
-                        Chip {
-                            visible: !root.isShared
-                            text: root.draftDirty ? "editing…" : "saved on this device"; tint: root.draftDirty ? Theme.palette.warning : Theme.palette.success
+                        Field {
+                            id: titleField
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 160
+                            Layout.preferredWidth: 0
+                            font.pixelSize: 22
+                            font.weight: Theme.typography.weightBold
+                            placeholderText: "Title"
+                            background: Item {}
+                            onTextEdited: { root.draftDirty = true; previewTimer.restart() }
+                            // a title set by opening a document shows from its start when the field is narrow
+                            onTextChanged: if (!activeFocus) cursorPosition = 0
+                            // Tab or Enter in the title goes on into the text (not to the buttons)
+                            Keys.onTabPressed: function (e) { root.focusEditor(); e.accepted = true }
+                            Keys.onReturnPressed: function (e) { root.focusEditor(); e.accepted = true }
+                            Keys.onEnterPressed: function (e) { root.focusEditor(); e.accepted = true }
                         }
-                        Item { Layout.fillWidth: true }
-                        LogosButton {
-                            // reflection_core sends this device's cursor only when the user says so
-                            // (one setting for every note, also Reflection's "Share my cursor")
-                            readonly property bool on: !!(root.collab.me && root.collab.me.shareCursor)
-                            visible: root.isShared && root.viaReflection; compact: true
-                            text: on ? "Hide my cursor" : "Share my cursor"
-                            onClicked: root.refl("set_settings", [JSON.stringify({ shareCursor: !on })], function () { root.refreshCollab(); if (!on) root.sendCursor() })
-                            HoverHandler { id: cursorHover }
-                            Tip {
-                                visible: cursorHover.hovered
-                                text: parent.on ? "The others on Reflection notes see where you are in the text. Same setting as Reflection's \"Share my cursor\"."
-                                      : "Show the others on Reflection notes where you are in the text. Same setting as Reflection's \"Share my cursor\"."
-                            }
-                        }
-                        LogosButton {
-                            visible: root.isShared; compact: true
-                            text: "Stop sharing"
-                            onClicked: root.confirm("Stop sharing “" + ((root.draft && root.draft.title) || "this document") + "”?",
-                                                    "It stops syncing on this device. Its text stays here, private. The others keep their copies and can go on editing together.",
-                                                    "Stop sharing", function () { root.stopSharing() })
-                        }
-                        LogosButton {
-                            visible: !root.isShared && !!root.draft && !root.viaReflection
-                            compact: true; text: "Share…"
-                            onClicked: root.shareClicked()
-                            HoverHandler { id: shareBtnHover }
-                            Tip {
-                                visible: shareBtnHover.hovered
-                                text: "Edit this document together with others, live. You get an id to send them; anyone with it can read and write. It also opens in the Reflection apps."
-                            }
-                        }
-                        LogosButton {
-                            visible: !!root.draft; compact: true; text: "Send for review…"
-                            onClicked: root.fvNewOpen = true
-                            HoverHandler { id: reviewBtnHover }
-                            Tip {
-                                visible: reviewBtnHover.hovered
-                                text: "Make a review document from this draft: agents and people comment, suggest edits and write revisions; you decide. You get a link to hand to them (it carries the key)."
-                            }
-                        }
-                        LogosButton { visible: root.coreSlides.length > 0; compact: true; text: "Present"; onClicked: root.present() }
                         LogosButton {
                             compact: true
                             variant: LogosButton.Variant.Primary
                             enabled: !root.busyWith("publish")
                             text: root.busyWith("publish") ? ("Publishing… " + root.elapsed("publish") + "s") : (root.draft && root.draft.published ? "Publish again" : "Publish")
                             onClicked: root.publishDraft()
+                        }
+                    }
+                    // row 2: where it stands (wraps), then the common actions, which fold into ⋯
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: Theme.spacing.small
+                        Flow {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 120
+                            Layout.preferredWidth: 200
+                            spacing: Theme.spacing.small
+                            Item {
+                                visible: !root.isShared
+                                width: saveChip.width; height: 30
+                                Chip {
+                                    id: saveChip
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: root.draftDirty ? "editing…" : "saved on this device"; tint: root.draftDirty ? Theme.palette.warning : Theme.palette.success
+                                }
+                            }
+                            Row {
+                                visible: root.isShared
+                                spacing: -6
+                                Repeater {
+                                    model: root.collabOnline
+                                    Rectangle {
+                                        width: 24; height: 24; radius: 12; color: modelData.color; border.color: Theme.palette.background; border.width: 2
+                                        LogosText { anchors.centerIn: parent; textFormat: Text.PlainText; font.pixelSize: 11; font.weight: Theme.typography.weightBold; color: "white"; text: (modelData.name || "?").charAt(0).toUpperCase() }
+                                        HoverHandler { id: peerHover }
+                                        Tip { visible: peerHover.hovered; text: modelData.name }
+                                    }
+                                }
+                            }
+                            Chip {
+                                visible: root.isShared
+                                text: "shared · " + (root.collab.engine === "frames" ? "chat group" : root.networksLabel(root.collab.networks))
+                                      + (root.collabOnline.length === 0 ? " · only you here" : (" · " + (root.collabOnline.length + 1) + " here"))
+                                tint: root.collab.transport && root.collab.transport.connected ? Theme.palette.success : Theme.palette.warning
+                                HoverHandler { id: shareHover }
+                                Tip {
+                                    visible: shareHover.hovered
+                                    text: (root.collab.engine === "frames"
+                                          ? "Synced inside its chat group, end-to-end encrypted: the group's members can read and edit it, nobody else."
+                                          : "Shared through Reflection on " + root.networksLabel(root.collab.networks) + ". It also opens in the Reflection app.")
+                                          + (root.networkStatusText(root.collab.networkStatus) !== "" ? " " + root.networkStatusText(root.collab.networkStatus)
+                                          : (root.collab.transport && root.collab.transport.status ? " " + root.collab.transport.status : ""))
+                                }
+                            }
+                            // reflection_core 0.6.2+: changes still on their way, either direction
+                            Chip {
+                                readonly property var d: root.collab.delivery
+                                // loroPending (0.6.3+): received changes wait for one this device never got
+                                readonly property bool behind: !!d && (!!d.catchingUp || !!d.loroPending)
+                                visible: root.isShared && !!d && (behind || !!d.unpublished)
+                                text: behind ? "catching up…" : "sending…"
+                                tint: Theme.palette.warning
+                                HoverHandler { id: deliveryHover }
+                                Tip {
+                                    visible: deliveryHover.hovered
+                                    text: parent.behind
+                                          ? "Some of the others' changes have not arrived yet. Reflection keeps asking for them; the text fills in when they come. Keep the document open."
+                                          : "Your latest changes have not been sent yet. They go out as soon as the network lets them."
+                                }
+                            }
+                            Chip { visible: root.viaReflection && !root.isShared; text: "shared · Reflection not answering"; tint: Theme.palette.warning }
+                            Chip {
+                                readonly property var pin: root.pinOf(root.draft)
+                                visible: !!pin && !root.busyWith("pin")
+                                text: !pin ? "" : pin.state === "kept" ? "on the public cache until " + new Date(pin.until).toLocaleDateString() : "public cache: " + pin.state
+                                tint: pin && pin.state === "kept" ? Theme.palette.success : Theme.palette.warning
+                            }
+                            Hint {
+                                text: root.draft && root.draft.published
+                                      ? ("Published " + root.ago(root.draft.published.at) + ". Each publish makes a new link.")
+                                      : ""
+                            }
+                        }
+                        LogosOverflowRow {
+                            id: editActions
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 48
+                            Layout.preferredWidth: implicitWidth
+                            Layout.maximumWidth: implicitWidth
+                            spacing: Theme.spacing.small
+                            LogosButton { visible: !root.isShared && !!root.draft && !root.viaReflection; compact: true; text: "Share…"; onClicked: root.shareClicked() }
+                            LogosButton { visible: !!root.draft; compact: true; text: "Send for review…"; onClicked: root.fvNewOpen = true }
+                            LogosButton { visible: root.coreSlides.length > 0; compact: true; text: "Present"; onClicked: root.present() }
+                            menu: LogosMenu {
+                                MItem { shown: !root.isShared && !!root.draft && !root.viaReflection; text: "Share…"; onTriggered: root.shareClicked() }
+                                MItem { shown: !!root.draft; text: "Send for review…"; onTriggered: root.fvNewOpen = true }
+                                MItem { shown: root.coreSlides.length > 0; text: "Present"; onTriggered: root.present() }
+                            }
+                        }
+                        LogosIconButton {
+                            id: editMoreBtn
+                            iconSource: LogosIcons.more; size: 32; flat: true
+                            Accessible.name: "More actions"
+                            onClicked: editMore.popupUnder(editMoreBtn)
+                        }
+                        LogosMenu {
+                            id: editMore
+                            MItem { text: "Download Markdown"; onTriggered: root.downloadMarkdown(titleField.text, root.withTitle(titleField.text, root.editorMarkdown())) }
+                            MItem { shown: !!(root.draft && root.draft.published); text: "Copy link"; onTriggered: root.copy(root.draft.published.link, "Link") }
+                            MItem { shown: !!(root.draft && root.draft.published); text: "Open published"; onTriggered: root.open(root.draft.published.link) }
+                            MItem {
+                                shown: !!(root.draft && root.draft.published) && !(root.pinOf(root.draft) && root.pinOf(root.draft).state === "kept") && !root.busyWith("pin")
+                                text: "Keep on the public cache…"
+                                onTriggered: root.confirm("Keep this document on the public cache?",
+                                                    "Copies the published (encrypted) document to the public cache, so its link opens when this Basecamp is off. Keep Basecamp open until it says kept. Costs one Logos Delivery message.",
+                                                    "Keep on the cache", function () { root.pinDraft() })
+                            }
+                            MItem { shown: !!(root.draft && root.draft.sourceUrl); text: "Open original"; onTriggered: root.open(root.draft.sourceUrl) }
+                            MItem { shown: root.isShared; text: "Copy shared id"; onTriggered: root.copy(root.collab.id, "Shared document id") }
+                            MItem {
+                                readonly property bool on: !!(root.collab.me && root.collab.me.shareCursor)
+                                shown: root.isShared && root.viaReflection
+                                text: on ? "Hide my cursor" : "Share my cursor"
+                                onTriggered: root.refl("set_settings", [JSON.stringify({ shareCursor: !on })], function () { root.refreshCollab(); if (!on) root.sendCursor() })
+                            }
+                            MItem {
+                                shown: root.isShared
+                                text: "Stop sharing…"
+                                labelItem.color: Theme.palette.error
+                                onTriggered: root.confirm("Stop sharing “" + ((root.draft && root.draft.title) || "this document") + "”?",
+                                                    "It stops syncing on this device. Its text stays here, private. The others keep their copies and can go on editing together.",
+                                                    "Stop sharing", function () { root.stopSharing() })
+                            }
                         }
                     }
                     // changed on disk (an agent?) while you have unsaved edits here
@@ -3837,116 +3997,6 @@ Item {
                             LogosButton { compact: true; text: "Keep mine"; onClicked: root.keepMine() }
                         }
                     }
-                    Flow {
-                        Layout.fillWidth: true
-                        visible: !!root.draft
-                        spacing: Theme.spacing.small
-                        LogosButton { visible: root.isShared; compact: true; text: "Copy id"; onClicked: root.copy(root.collab.id, "Shared document id") }
-                        LogosButton { compact: true; text: "Download Markdown"; onClicked: root.downloadMarkdown(titleField.text, root.withTitle(titleField.text, root.editorMarkdown())) }
-                        LogosButton {
-                            visible: root.isShared && root.viaReflection
-                            compact: true
-                            variant: LogosButton.Variant.Secondary
-                            text: "Team chat" + (root.teamUnread > 0 ? " (" + root.teamUnread + ")" : "")
-                            onClicked: root.teamToggle()
-                            HoverHandler { id: teamHover }
-                            Tip {
-                                visible: teamHover.hovered
-                                text: "Chat with the people editing this document (Logos Chat). Everyone who opens it is added automatically."
-                            }
-                        }
-                        LogosButton {
-                            compact: true
-                            variant: LogosButton.Variant.Secondary
-                            text: root.chatBusy ? "AI chat…" : "AI chat"
-                            onClicked: root.chatToggle()
-                            HoverHandler { id: chatHover }
-                            Tip {
-                                visible: chatHover.hovered
-                                text: "Talk with an AI about this document; it can propose edits for you to apply. Uses the AI Gateway app. The chat stays on this device."
-                            }
-                        }
-                        LogosButton {
-                            compact: true
-                            variant: LogosButton.Variant.Secondary
-                            text: root.aiBusy ? "AI is writing…" : "Write with AI"
-                            onClicked: { root.aiOpen = !root.aiOpen; root.aiField = ""; root.aiNote = "" }
-                            HoverHandler { id: aiHover }
-                            Tip {
-                                visible: aiHover.hovered
-                                text: "Continue, rewrite, summarize, translate or ask about the selection or this paragraph. Uses the AI Gateway app, which shows what is sent and lets you pick the model."
-                            }
-                        }
-                        // shared: who else has it open (a dot each), and the transport
-                        Row {
-                            visible: root.isShared
-                            spacing: -6
-                            Repeater {
-                                model: root.collabOnline
-                                Rectangle {
-                                    width: 24; height: 24; radius: 12; color: modelData.color; border.color: Theme.palette.background; border.width: 2
-                                    LogosText { anchors.centerIn: parent; textFormat: Text.PlainText; font.pixelSize: 11; font.weight: Theme.typography.weightBold; color: "white"; text: (modelData.name || "?").charAt(0).toUpperCase() }
-                                    HoverHandler { id: peerHover }
-                                    Tip { visible: peerHover.hovered; text: modelData.name }
-                                }
-                            }
-                        }
-                        Chip {
-                            visible: root.isShared
-                            text: "shared · " + (root.collab.engine === "frames" ? "chat group" : root.networksLabel(root.collab.networks))
-                                  + (root.collabOnline.length === 0 ? " · only you here" : (" · " + (root.collabOnline.length + 1) + " here"))
-                            tint: root.collab.transport && root.collab.transport.connected ? Theme.palette.success : Theme.palette.warning
-                            HoverHandler { id: shareHover }
-                            Tip {
-                                visible: shareHover.hovered
-                                text: (root.collab.engine === "frames"
-                                      ? "Synced inside its chat group, end-to-end encrypted: the group's members can read and edit it, nobody else."
-                                      : "Shared through Reflection on " + root.networksLabel(root.collab.networks) + ". It also opens in the Reflection app.")
-                                      + (root.networkStatusText(root.collab.networkStatus) !== "" ? " " + root.networkStatusText(root.collab.networkStatus)
-                                      : (root.collab.transport && root.collab.transport.status ? " " + root.collab.transport.status : ""))
-                            }
-                        }
-                        // reflection_core 0.6.2+: changes still on their way, either direction
-                        Chip {
-                            readonly property var d: root.collab.delivery
-                            // loroPending (0.6.3+): received changes wait for one this device never got
-                            readonly property bool behind: !!d && (!!d.catchingUp || !!d.loroPending)
-                            visible: root.isShared && !!d && (behind || !!d.unpublished)
-                            text: behind ? "catching up…" : "sending…"
-                            tint: Theme.palette.warning
-                            HoverHandler { id: deliveryHover }
-                            Tip {
-                                visible: deliveryHover.hovered
-                                text: parent.behind
-                                      ? "Some of the others' changes have not arrived yet. Reflection keeps asking for them; the text fills in when they come. Keep the document open."
-                                      : "Your latest changes have not been sent yet. They go out as soon as the network lets them."
-                            }
-                        }
-                        Chip { visible: root.viaReflection && !root.isShared; text: "shared · Reflection not answering"; tint: Theme.palette.warning }
-                        LogosButton { visible: !!(root.draft && root.draft.published); compact: true; text: "Copy link"; onClicked: root.copy(root.draft.published.link, "Link") }
-                        LogosButton { visible: !!(root.draft && root.draft.published); compact: true; text: "Open published"; onClicked: root.open(root.draft.published.link) }
-                        LogosButton {
-                            visible: !!(root.draft && root.draft.published) && !(root.pinOf(root.draft) && root.pinOf(root.draft).state === "kept")
-                            compact: true; enabled: !root.busyWith("pin")
-                            text: root.busyWith("pin") ? (root.progressOf("pin") || "Copying to the public cache…") : "Keep on the public cache"
-                            onClicked: root.confirm("Keep this document on the public cache?",
-                                                    "Copies the published (encrypted) document to the public cache, so its link opens when this Basecamp is off. Keep Basecamp open until it says kept. Costs one Logos Delivery message.",
-                                                    "Keep on the cache", function () { root.pinDraft() })
-                        }
-                        Chip {
-                            readonly property var pin: root.pinOf(root.draft)
-                            visible: !!pin && !root.busyWith("pin")
-                            text: !pin ? "" : pin.state === "kept" ? "on the public cache until " + new Date(pin.until).toLocaleDateString() : "public cache: " + pin.state
-                            tint: pin && pin.state === "kept" ? Theme.palette.success : Theme.palette.warning
-                        }
-                        LogosButton { visible: !!(root.draft && root.draft.sourceUrl); compact: true; text: "Open original"; onClicked: root.open(root.draft.sourceUrl) }
-                        Hint {
-                            text: root.draft && root.draft.published
-                                  ? ("Published " + root.ago(root.draft.published.at) + ". Each publish makes a new link.")
-                                  : ""
-                        }
-                    }
-
                     // toolbar
                     Rectangle {
                         Layout.fillWidth: true
@@ -3978,8 +4028,8 @@ Item {
                                     ["❝ Quote", "quote", "Quote (>)", function () { root.toggleBlock("quote") }],
                                     ["{ } Code", "code", "Code block", function () { root.toggleBlock("code") }],
                                     ["|", "", "", null],
-                                    ["🖼 Image", "", "Insert a picture (kept with the document; encrypted when published)", function () { imageDialog.open() }],
-                                    ["▥ Columns", "", "Two columns side by side, e.g. an image beside text", function () { root.insertColumns() }],
+                                    ["Image", "", "Insert a picture (kept with the document; encrypted when published)", function () { imageDialog.open() }],
+                                    ["Columns", "", "Two columns side by side, e.g. an image beside text", function () { root.insertColumns() }],
                                     ["|", "", "", null],
                                     ["↶", "", "Undo (Ctrl+Z)", function () { root.undoStep() }],
                                     ["↷", "", "Redo (Ctrl+Shift+Z or Ctrl+Y)", function () { root.redoStep() }]
@@ -4030,6 +4080,37 @@ Item {
                                             MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.setVisualEdit(modelData[1]) }
                                         }
                                     }
+                                }
+                            }
+                            // views beside the text, not actions: toggles at the toolbar's end (review F3)
+                            Item { width: 9; height: 30; Rectangle { anchors.centerIn: parent; width: 1; height: 18; color: Theme.palette.borderHairline } }
+                            Repeater {
+                                model: [
+                                    ["Write with AI", root.aiBusy ? "Write with AI…" : "Write with AI", root.aiOpen, true,
+                                     "Continue, rewrite, summarize, translate or ask about the selection or this paragraph. Uses the AI Gateway app, which shows what is sent and lets you pick the model.",
+                                     function () { root.aiOpen = !root.aiOpen; root.aiField = ""; root.aiNote = "" }],
+                                    ["AI chat", root.chatBusy ? "AI chat…" : "AI chat", root.chatOpen && !(editRow.panelOnly && root.peekDoc), true,
+                                     "Talk with an AI about this document; it can propose edits for you to apply. Uses the AI Gateway app. The chat stays on this device.",
+                                     function () { if (editRow.panelOnly && root.peekDoc && root.chatOpen) root.peekDoc = false; else root.chatToggle() }],
+                                    ["Team chat", "Team chat" + (root.teamUnread > 0 ? " (" + root.teamUnread + ")" : ""), root.teamOpen && !(editRow.panelOnly && root.peekDoc), root.isShared && root.viaReflection,
+                                     "Chat with the people editing this document (Logos Chat). Everyone who opens it is added automatically.",
+                                     function () { if (editRow.panelOnly && root.peekDoc && root.teamOpen) root.peekDoc = false; else root.teamToggle() }]
+                                ]
+                                Rectangle {
+                                    visible: modelData[3]
+                                    width: tgLabel.implicitWidth + 16; height: 30
+                                    radius: Theme.spacing.radiusMedium
+                                    color: modelData[2] ? Theme.colors.getColor(Theme.palette.primary, 0.18) : (tgMouse.containsMouse ? Theme.palette.hover : "transparent")
+                                    LogosText {
+                                        id: tgLabel
+                                        anchors.centerIn: parent
+                                        textFormat: Text.PlainText; font.pixelSize: 12; font.weight: Theme.typography.weightMedium
+                                        color: modelData[2] ? Theme.palette.primary : Theme.palette.textSecondary
+                                        text: modelData[1]
+                                    }
+                                    MouseArea { id: tgMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: modelData[5]() }
+                                    Tip { text: modelData[4]; visible: tgMouse.containsMouse }
+                                    Accessible.role: Accessible.CheckBox; Accessible.name: modelData[0]; Accessible.checked: modelData[2]
                                 }
                             }
                         }
@@ -4329,8 +4410,9 @@ Item {
 
                 // team chat (Logos Chat group of the document's editors)
                 Rectangle {
-                    visible: root.teamOpen && root.isShared
-                    Layout.preferredWidth: 380
+                    visible: root.teamOpen && root.isShared && !(editRow.panelOnly && root.peekDoc)
+                    Layout.fillWidth: editRow.panelOnly
+                    Layout.preferredWidth: editRow.panelOnly ? -1 : editRow.panelW
                     Layout.fillHeight: true
                     radius: Theme.spacing.radiusLarge
                     color: Theme.palette.backgroundSecondary
@@ -4342,6 +4424,7 @@ Item {
                         RowLayout {
                             Layout.fillWidth: true
                             LogosText { Layout.fillWidth: true; textFormat: Text.PlainText; font.pixelSize: 15; font.weight: Theme.typography.weightBold; text: "Team chat" }
+                            LogosButton { visible: editRow.panelOnly; compact: true; text: "Document"; onClicked: root.peekDoc = true }
                             LogosIconButton { iconSource: LogosIcons.close; size: 32; flat: true; Accessible.name: "Close team chat"; onClicked: root.teamToggle() }
                         }
                         // not on yet: what it does, and the switch
@@ -4512,8 +4595,9 @@ Item {
 
                 // AI chat
                 Rectangle {
-                    visible: root.chatOpen
-                    Layout.preferredWidth: 380
+                    visible: root.chatOpen && !(editRow.panelOnly && root.peekDoc)
+                    Layout.fillWidth: editRow.panelOnly
+                    Layout.preferredWidth: editRow.panelOnly ? -1 : editRow.panelW
                     Layout.fillHeight: true
                     radius: Theme.spacing.radiusLarge
                     color: Theme.palette.backgroundSecondary
@@ -4526,6 +4610,7 @@ Item {
                             Layout.fillWidth: true
                             LogosText { Layout.fillWidth: true; textFormat: Text.PlainText; font.pixelSize: 15; font.weight: Theme.typography.weightBold; text: "AI chat" }
                             LogosButton { compact: true; text: "New chat"; enabled: root.chatMsgs.length > 0 && !root.chatBusy; onClicked: root.chatClear() }
+                            LogosButton { visible: editRow.panelOnly; compact: true; text: "Document"; onClicked: root.peekDoc = true }
                             LogosIconButton { iconSource: LogosIcons.close; size: 32; flat: true; Accessible.name: "Close AI chat"; onClicked: root.chatToggle() }
                         }
                         Hint { text: "About this document. The AI sees it and what changes in it, and can propose edits; you decide what goes in. The chat stays on this device." }
@@ -4590,7 +4675,7 @@ Item {
                                     visible: msgItem.modelData.role === "doc"
                                     width: parent.width; horizontalAlignment: Text.AlignHCenter
                                     textFormat: Text.PlainText; font.pixelSize: 11; color: Theme.palette.textTertiary
-                                    text: msgItem.modelData.full ? "📄 the document went to the AI" : "📄 the changes in the document went to the AI"
+                                    text: msgItem.modelData.full ? "The whole document was sent to the AI" : "The changes to the document were sent to the AI"
                                 }
                                 Rectangle {
                                     visible: msgItem.modelData.role === "user" || msgItem.modelData.role === "assistant"
@@ -4884,9 +4969,10 @@ Item {
                         Layout.fillWidth: true; Layout.fillHeight: true
                         ColumnLayout {
                             anchors.fill: parent; anchors.margins: 12; spacing: 8
-                            RowLayout {
+                            GridLayout {
                                 Layout.fillWidth: true; visible: root.fvOld === null
-                                Hint { Layout.fillWidth: true; text: root.fvSource ? "Select a passage to comment on it or suggest an edit." : "Rendered. Switch to Markdown to select a passage." }
+                                columns: width < 480 ? 1 : 2; columnSpacing: 8; rowSpacing: 6
+                                Hint { Layout.fillWidth: true; Layout.preferredWidth: 0; wrapMode: Text.WordWrap; text: root.fvSource ? "Select text to comment or suggest." : "Rendered. Switch to Markdown to select text." }
                                 LogosSegmentedControl { Layout.preferredWidth: implicitWidth + 32; model: ["Markdown", "Rendered"]; currentIndex: root.fvSource ? 0 : 1; onActivated: function (index) { root.fvSource = index === 0 } }
                             }
                             RowLayout {
@@ -5000,16 +5086,24 @@ Item {
                                         Field { id: thReply; Layout.fillWidth: true; placeholderText: "Reply, or the reason for your decision" }
                                         Flow {
                                             Layout.fillWidth: true; spacing: 6
-                                            LogosButton { compact: true; text: "Reply"; enabled: thReply.text.trim() !== "" && !root.busyWith("fvpost")
+                                            readonly property bool canApply: th.modelData.type === "suggest" && th.modelData.status !== "declined" && th.modelData.inHead && root.fvCanRevise
+                                            readonly property bool canAccept: root.fvCanDecide && th.modelData.status === "open" && th.modelData.type === "suggest"
+                                            // a reply only once there is text, then it is the main action
+                                            LogosButton { visible: thReply.text.trim() !== ""; compact: true; variant: LogosButton.Variant.Primary; text: "Reply"; enabled: !root.busyWith("fvpost")
                                                 onClicked: { root.fvPost({ type: "reply", to: th.modelData.id, text: thReply.text.trim() }, "Reply posted"); thReply.text = "" } }
-                                            LogosButton { visible: th.modelData.type === "suggest" && th.modelData.status !== "declined" && th.modelData.inHead && root.fvCanRevise
-                                                compact: true; text: "Apply"; enabled: !root.busyWith("fvpost")
-                                                onClicked: root.fvApply([th.modelData.id]) }
-                                            LogosButton { visible: root.fvCanDecide && th.modelData.status === "open" && th.modelData.type === "suggest"; compact: true; text: "Accept"
-                                                onClicked: { root.fvPost({ type: "decide", to: th.modelData.id, verdict: "accepted", reason: thReply.text.trim() }, "Accepted"); thReply.text = "" } }
                                             LogosButton { visible: root.fvCanDecide && th.modelData.status === "open"; compact: true; text: "Decline"
                                                 onClicked: { root.fvPost({ type: "decide", to: th.modelData.id, verdict: "declined", reason: thReply.text.trim() }, "Declined"); thReply.text = "" } }
+                                            LogosButton { visible: parent.canApply && parent.canAccept
+                                                compact: true; variant: thReply.text.trim() === "" ? LogosButton.Variant.Primary : LogosButton.Variant.Secondary
+                                                text: "Accept and apply"; enabled: !root.busyWith("fvpost")
+                                                onClicked: { root.fvAcceptApply(th.modelData.id, thReply.text.trim()); thReply.text = "" } }
+                                            LogosButton { visible: parent.canApply && !parent.canAccept
+                                                compact: true; text: "Apply"; enabled: !root.busyWith("fvpost")
+                                                onClicked: root.fvApply([th.modelData.id]) }
+                                            LogosButton { visible: parent.canAccept && !parent.canApply; compact: true; text: "Accept"
+                                                onClicked: { root.fvPost({ type: "decide", to: th.modelData.id, verdict: "accepted", reason: thReply.text.trim() }, "Accepted"); thReply.text = "" } }
                                             LogosButton { visible: root.fvCanDecide && th.modelData.status === "open" && th.modelData.type === "comment"; compact: true; text: "Resolve"
+                                                variant: thReply.text.trim() === "" ? LogosButton.Variant.Primary : LogosButton.Variant.Secondary
                                                 onClicked: { root.fvPost({ type: "decide", to: th.modelData.id, verdict: "resolved", reason: thReply.text.trim() }, "Resolved"); thReply.text = "" } }
                                             LogosButton { visible: root.fvCanDecide && th.modelData.status !== "open"; compact: true; text: "Reopen"
                                                 onClicked: root.fvPost({ type: "decide", to: th.modelData.id, verdict: "reopened", reason: thReply.text.trim() }, "Reopened") }
@@ -5731,7 +5825,7 @@ Item {
                     spacing: Theme.spacing.small
                     LogosText { textFormat: Text.PlainText; font.pixelSize: Theme.typography.secondaryText; color: Theme.palette.textSecondary; text: "The answer:" }
                     LogosSegmentedControl {
-                         Layout.preferredWidth: implicitWidth + 32   // the chosen bold label is elided at implicitWidth (DS master, 2026-12)
+                         Layout.preferredWidth: implicitWidth + 32; Layout.maximumWidth: implicitWidth + 32; Layout.fillWidth: true; Layout.minimumWidth: 0   // the chosen bold label is elided at implicitWidth (DS master, 2026-12); shrinks in a narrow window
                         readonly property var opts: [{ k: "replace", t: "Replaces the text" }, { k: "below", t: "Goes below" }, { k: "cursor", t: "Continues at the cursor" }]
                         model: opts.map(function (o) { return o.t })
                         currentIndex: opts.findIndex(function (o) { return root.promptHow === o.k })
