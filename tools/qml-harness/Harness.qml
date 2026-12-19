@@ -290,8 +290,9 @@ Window {
             else if (win.mode === "localfiles") { it.section = "files"; it.showPortal("") }
             else if (win.mode === "import") { it.section = "files"; it.mode = "import" }
             else if (win.mode === "confirmdel") { it.section = "drafts"; it.openDraft("abc123"); Qt.callLater(function () { it.confirm("Delete “Logos plan”?", "It is deleted from this device, with its AI chat. This cannot be undone. The published copy stays where it was published.", "Delete", function () { console.log("DELETED") }) }) }
-            else if (win.mode === "fvdoc" || win.mode === "fvdocreal" || win.mode === "fvdocauto" || win.mode === "fvdocrevs" || win.mode === "fvdocpeople" || win.mode === "fvdocreviewer") {
+            else if (win.mode === "fvdoc" || win.mode === "fvdocreal" || win.mode === "fvdocauto" || win.mode === "fvdocrevs" || win.mode === "fvdocpeople" || win.mode === "fvdocreviewer" || win.mode === "fvdocpanel") {
                 it.openFvdoc("fvdoc:dir:/tmp/x#key=AAAA")
+                if (win.mode === "fvdocpanel") Qt.callLater(function () { Qt.callLater(function () { it.fvPanelPage = true }) })
                 fvTabTimer.start()
             }
             else if (win.mode === "pin" || win.mode === "pinrefused" || win.mode === "pinbusy" || win.mode === "pinnamerefused") { it.section = "drafts"; it.openDraft("abc123"); Qt.callLater(function () { Qt.callLater(function () { it.pinDraft() }) }) }

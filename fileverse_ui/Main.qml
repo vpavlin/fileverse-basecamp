@@ -136,6 +136,10 @@ Item {
     property bool peekDoc: false
     readonly property real sideW: root.narrow ? root.width : 240
     // 840–1179: the Library steps aside while a side panel is open (240 + 560 + 320 needs 1180)
+    // a review document below 600: the document is the page, the review panel opens as one (F31)
+    readonly property bool fvNarrow: root.width < 600
+    property bool fvPanelPage: false
+    onFvLinkChanged: root.fvPanelPage = false
     readonly property bool panelShown: root.mode === "fvdoc" || (root.mode === "edit" && (root.chatOpen || (root.teamOpen && root.isShared)))
     onSectionChanged: root.navOpen = false
     // the networks setting is reflection_core's: read it when Settings opens (not while a
@@ -1097,7 +1101,7 @@ Item {
     readonly property color paperSub: root.paperLight ? "#5f6368" : root.paperDark ? "#a1a1a6" : Theme.palette.textSecondary
     readonly property color paperFaint: root.paperLight ? "#80868b" : root.paperDark ? "#7c7c80" : Theme.palette.textTertiary
     readonly property color paperCode: root.paperLight ? "#f1f3f4" : root.paperDark ? "#2c2c2e" : Theme.palette.surfaceRaised
-    readonly property color paperCodeText: root.paperLight ? "#b3361b" : Theme.palette.primary
+    readonly property color paperCodeText: root.paperLight ? "#3c4043" : Theme.palette.textSecondary
     readonly property color paperBorder: root.paperLight ? "#dadce0" : root.paperDark ? "#3a3a3c" : Theme.palette.borderHairline
     readonly property color paperLink: root.paperLight ? "#c2410c" : Theme.palette.primary
     // The IPFS node: "off", "needed" (the default) or "always" (core pref ipfsNode).
@@ -1127,7 +1131,7 @@ Item {
         return String(html).replace(/<a href="([^"]*)">/g, '<a href="$1"><span style="color:' + c + ';">').replace(/<\/a>/g, "</span></a>")
     }
     function tintLinks(html) { return root.codeTint(root.linkTint(html)) }
-    // Inline code stands out: monospace on a tinted background in the accent colour (Qt's
+    // Inline code stands out: monospace on a tinted background, in a neutral colour (Qt's
     // rich text knows <code> only as a font; the reading view's styled text not at all).
     function codeStyle() {
         return "font-family:'monospace'; background-color:" + String(root.paperCode) + "; color:" + String(root.paperCodeText) + ";"
@@ -2952,10 +2956,13 @@ Item {
         id: chip
         property string text: ""
         property color tint: Theme.palette.textTertiary
+        property bool outlined: false   // where it came from, not its state: no colour
         implicitWidth: chipText.implicitWidth + 14
         implicitHeight: 20
         radius: 10
-        color: Theme.colors.getColor(tint, 0.14)
+        color: outlined ? "transparent" : Theme.colors.getColor(tint, 0.14)
+        border.width: outlined ? 1 : 0
+        border.color: Theme.palette.borderHairline
         LogosText { id: chipText; anchors.centerIn: parent; textFormat: Text.PlainText; font.pixelSize: 11; font.weight: Theme.typography.weightMedium; color: chip.tint; text: chip.text }
     }
     // A list row: kind tile, title, one line of detail, status chips, optional remove.
@@ -3039,7 +3046,7 @@ Item {
             Repeater {
                 // fewer badges on a narrow row: the title stays readable
                 model: fr.compact ? [] : fr.chips.slice(0, fr.width < 420 ? 0 : fr.width < 600 ? 1 : fr.chips.length)
-                Chip { text: modelData[0]; tint: modelData[1] }
+                Chip { text: modelData[0]; tint: modelData[1]; outlined: modelData[2] === true }
             }
             LogosIconButton {
                 visible: fr.removable && (frMouse.containsMouse || hovered)
@@ -3159,7 +3166,7 @@ Item {
             if (f.link) c.push(["Published", Theme.palette.info])
             return c
         }
-        return [["Fileverse", Theme.palette.primary]].concat(root.backupChips(root.portalBackup[String(f.fileId)]))
+        return [["Fileverse", Theme.palette.textSecondary, true]].concat(root.backupChips(root.portalBackup[String(f.fileId)]))
     }
 
     Rectangle { anchors.fill: parent; color: Theme.palette.background }
@@ -4109,12 +4116,19 @@ Item {
                                 Layout.maximumWidth: implicitWidth
                                 spacing: 2
                                 Repeater { model: root.fmtMore; FmtButton {} }
-                                menu: LogosMenu { id: fmtMenu }
+                                menu: LogosMenu { id: fmtMenu; LogosMenuSeparator {} }
                             }
+                            // the menu: formatting, a line, then history (undo, redo)
                             Instantiator {
-                                model: root.fmtMore.filter(function (x) { return x[0] !== "|" })
+                                model: root.fmtMore.filter(function (x) { return x[0] !== "|" && x[0] !== "↶" && x[0] !== "↷" })
                                 delegate: MItem { text: ({ "S": "Strikethrough", "</>": "Inline code", "☐ Task": "Checklist", "❝ Quote": "Quote", "{ } Code": "Code block", "Image": "Insert picture…", "Columns": "Two columns", "↶": "Undo", "↷": "Redo" })[modelData[0]] || modelData[0]; onTriggered: modelData[3]() }
                                 onObjectAdded: function (index, object) { fmtMenu.insertItem(index, object) }
+                                onObjectRemoved: function (index, object) { fmtMenu.removeItem(object) }
+                            }
+                            Instantiator {
+                                model: root.fmtMore.filter(function (x) { return x[0] === "↶" || x[0] === "↷" })
+                                delegate: MItem { text: ({ "S": "Strikethrough", "</>": "Inline code", "☐ Task": "Checklist", "❝ Quote": "Quote", "{ } Code": "Code block", "Image": "Insert picture…", "Columns": "Two columns", "↶": "Undo", "↷": "Redo" })[modelData[0]] || modelData[0]; onTriggered: modelData[3]() }
+                                onObjectAdded: function (index, object) { fmtMenu.addItem(object) }
                                 onObjectRemoved: function (index, object) { fmtMenu.removeItem(object) }
                             }
                             LogosMenu {
@@ -4853,7 +4867,7 @@ Item {
                         Hint { visible: root.chatBusy && root.chatPartial === ""; text: root.chatSession ? "The AI is thinking…" : "Waiting for AI Gateway… (it asks you once to allow this chat)" }
                         Hint {
                             visible: !!root.chatSession && !root.chatBusy
-                            text: "Chat allowed in AI Gateway" + (root.aiWho(root.chatSession) ? " · " + root.aiWho(root.chatSession) : "") + ". Closing the chat ends it."
+                            text: "Chat allowed in AI Gateway" + (root.aiWho(root.chatSession) ? " · " + root.aiWho(root.chatSession) : "") + ". Close keeps this conversation; AI Gateway asks you again when you next send."
                         }
                         Hint { visible: !root.chatBusy && root.chatNote !== ""; color: Theme.palette.warning; text: root.chatNote }
                         Hint { visible: !root.chatBusy && root.chatMsgs.length === 0 && root.chatNote === ""; text: "Try: “What is unclear in this document?” or “Add a short introduction.”" }
@@ -5007,21 +5021,30 @@ Item {
                 spacing: Theme.spacing.small
                 LogosText { Layout.fillWidth: true; wrapMode: Text.WordWrap; textFormat: Text.PlainText; font.pixelSize: 22; font.weight: Theme.typography.weightBold
                             text: root.fvState ? (root.fvState.title || "Untitled") : "" }
-                RowLayout {
+                GridLayout {
                     Layout.fillWidth: true
-                    spacing: Theme.spacing.small
+                    columns: root.fvNarrow ? 1 : 2
+                    columnSpacing: Theme.spacing.small; rowSpacing: 6
                     ColumnLayout {
-                        Layout.fillWidth: true; spacing: 2
+                        Layout.fillWidth: true; Layout.minimumWidth: 0; Layout.preferredWidth: 0; spacing: 2
                         Hint {
+                            Layout.fillWidth: true; wrapMode: Text.WordWrap
                             text: !root.fvState ? "" : !root.fvState.head ? "No revision yet."
                                   : "Revision by " + root.fvName(root.fvState.head.author) + ": " + (root.fvState.head.message || "") + " · " + root.ago(root.fvState.head.at)
                                     + " · " + (root.fvState.revisions || []).length + " revision(s) · you are " + root.fvRole
                         }
                     }
+                    Row {
+                    spacing: Theme.spacing.small
+                    visible: !(root.fvNarrow && root.fvPanelPage)
+                    LogosButton { visible: root.fvNarrow; compact: true; variant: LogosButton.Variant.Primary
+                                  text: "Review (" + ((root.fvState && root.fvState.threads) || []).filter(function (t) { return t.status === "open" }).length + ")"
+                                  onClicked: root.fvPanelPage = true }
                     LogosButton { compact: true; text: root.busyWith("fvdoc") ? "Refreshing…" : "Refresh"; enabled: !root.busyWith("fvdoc"); onClicked: root.fvRefresh()
                                   Tip { visible: parent.hovered; text: "New comments and revisions also show up by themselves, within 30 seconds." } }
                     LogosButton { compact: true; text: "Copy link"; onClicked: root.copy(root.fvLink, "Review link")
                                   Tip { visible: parent.hovered; text: "The link carries the key: whoever has it can read and comment. Hand it to agents and people you want in the review." } }
+                    }
                 }
                 Repeater {
                     model: (root.fvState && root.fvState.forks) || []
@@ -5033,7 +5056,8 @@ Item {
                     spacing: Theme.spacing.medium
                     // the document (or an older revision and its diff)
                     Card {
-                        Layout.fillWidth: true; Layout.fillHeight: true
+                        visible: !(root.fvNarrow && root.fvPanelPage)
+                        Layout.fillWidth: true; Layout.fillHeight: true; Layout.minimumWidth: 0; Layout.preferredWidth: 0
                         ColumnLayout {
                             anchors.fill: parent; anchors.margins: 12; spacing: 8
                             GridLayout {
@@ -5091,18 +5115,28 @@ Item {
                     }
                     // review threads / revisions / people & settings
                     Card {
-                        Layout.preferredWidth: Math.min(440, root.width * 0.38); Layout.fillHeight: true
+                        visible: !root.fvNarrow || root.fvPanelPage
+                        Layout.fillWidth: root.fvNarrow
+                        Layout.preferredWidth: root.fvNarrow ? -1 : Math.min(440, Math.max(300, root.width * 0.38)); Layout.fillHeight: true
                         ColumnLayout {
                             anchors.fill: parent; anchors.margins: 12; spacing: 8
+                            LogosButton {
+                                visible: root.fvNarrow
+                                Layout.maximumWidth: parent.width
+                                compact: true
+                                text: "‹ " + (root.fvState ? (root.fvState.title || "Untitled") : "Document")
+                                Accessible.name: "Back to the document"
+                                onClicked: root.fvPanelPage = false
+                            }
                             // tabs: one of the three always shows
                             LogosTabBar {
                                 id: fvTabs
                                 Layout.fillWidth: true
                                 readonly property var all: (root.fvState && root.fvState.threads) || []
                                 currentIndex: root.fvPanelSettings ? 2 : root.fvPanelRevisions ? 1 : 0
-                                LogosTabButton { text: "Review (" + fvTabs.all.filter(function (t) { return t.status === "open" }).length + ")"
+                                LogosTabButton { text: "Review " + fvTabs.all.filter(function (t) { return t.status === "open" }).length
                                                  onClicked: { root.fvPanelRevisions = false; root.fvPanelSettings = false } }
-                                LogosTabButton { text: "Revisions (" + ((root.fvState && root.fvState.revisions) || []).length + ")"
+                                LogosTabButton { text: "Revisions " + ((root.fvState && root.fvState.revisions) || []).length
                                                  onClicked: { root.fvPanelRevisions = true; root.fvPanelSettings = false } }
                                 LogosTabButton { text: "People"; onClicked: { root.fvPanelRevisions = false; root.fvPanelSettings = true } }
                             }
