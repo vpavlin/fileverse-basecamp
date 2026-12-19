@@ -3562,7 +3562,9 @@ Item {
                 GridLayout {
                     Layout.fillWidth: true
                     Layout.topMargin: Theme.spacing.medium
-                    columns: width > 720 ? 3 : (width > 440 ? 2 : 1)
+                    // 3 across, or 1 column (never 2 + 1), rows as tall as their tallest card
+                    columns: width > 600 ? 3 : 1
+                    Layout.fillHeight: false
                     columnSpacing: Theme.spacing.medium; rowSpacing: Theme.spacing.medium
                     ActionCard { title: "Open a share link"; icon: LogosIcons.search; text: "Paste a link above. It is decrypted here; every block is hash-checked."; onClicked: linkField.forceActiveFocus() }
                     ActionCard { title: "Your files"; icon: LogosIcons.pages; tint: Theme.palette.success; text: "Import your dDocs backup key to list, open and back up your whole portal."; onClicked: { root.section = "files"; root.mode = (root.snap.portals || []).length ? root.mode : "import"; if ((root.snap.portals || []).length) root.showPortal(root.snap.portals[0].portal) } }
