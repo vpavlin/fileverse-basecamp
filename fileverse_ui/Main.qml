@@ -95,13 +95,48 @@ Item {
     // below `compact` the side panels (AI chat, team chat) take the editor's place while open
     readonly property bool narrow: root.width < 840          // Theme.windowClass: tablet and phone
     readonly property bool compact: root.width < 1100
+    // the formatting toolbar's buttons: [label, block kind, what it does (also the ⋯ menu's
+    // words), action]; below 600 the text styles are one "Heading ▾" (review A3)
+    // the formatting toolbar: [label, block kind, what it does (also the ⋯ menu's words), action].
+    // fmtFixed always shows (the text styles become one "Heading ▾" in a narrow window);
+    // fmtMore folds into ⋯ when it doesn't fit (review A3)
+    readonly property bool fmtCompact: root.width < 600
+    readonly property var fmtFixed: !root.visualEdit ? [] : (root.fmtCompact
+        ? [["Heading ▾", "heading", "Text style", function () { headingMenu.popup() }]]
+        : root.fmtAll.slice(0, 4)).concat([["|", "", "", null], root.fmtAll[5], root.fmtAll[6], root.fmtAll[9], ["|", "", "", null], root.fmtAll[11], root.fmtAll[12]])
+    readonly property var fmtMore: !root.visualEdit ? [] : [root.fmtAll[7], root.fmtAll[8], root.fmtAll[13], root.fmtAll[14], root.fmtAll[15], ["|", "", "", null],
+        root.fmtAll[17], root.fmtAll[18], ["|", "", "", null], root.fmtAll[20], root.fmtAll[21]]
+    readonly property var fmtAll: [
+            ["Text", "p", "Normal text", function () { root.setBlock("p") }],
+            ["H1", "h1", "Heading 1 (type # and a space)", function () { root.toggleBlock("h1") }],
+            ["H2", "h2", "Heading 2 (##)", function () { root.toggleBlock("h2") }],
+            ["H3", "h3", "Heading 3 (###)", function () { root.toggleBlock("h3") }],
+            ["|", "", "", null],
+            ["B", "", "Bold (Ctrl+B)", function () { root.toggleFont("bold") }],
+            ["I", "", "Italic (Ctrl+I)", function () { root.toggleFont("italic") }],
+            ["S", "", "Strikethrough", function () { root.toggleFont("strikeout") }],
+            ["</>", "", "Inline code", function () { root.wrapSelection(function (t) { return root.codeSpan(t) + "\u200b" }) }],
+            ["Link", "", "Link (Ctrl+K)", function () { root.askLink() }],
+            ["|", "", "", null],
+            ["• List", "ul", "Bulleted list (-)", function () { root.toggleBlock("ul") }],
+            ["1. List", "ol", "Numbered list (1.)", function () { root.toggleBlock("ol") }],
+            ["☐ Task", "task", "Checklist ([] and a space); click again to tick", function () { root.toggleTask() }],
+            ["❝ Quote", "quote", "Quote (>)", function () { root.toggleBlock("quote") }],
+            ["{ } Code", "code", "Code block", function () { root.toggleBlock("code") }],
+            ["|", "", "", null],
+            ["Image", "", "Insert a picture (kept with the document; encrypted when published)", function () { imageDialog.open() }],
+            ["Columns", "", "Two columns side by side, e.g. an image beside text", function () { root.insertColumns() }],
+            ["|", "", "", null],
+            ["↶", "", "Undo (Ctrl+Z)", function () { root.undoStep() }],
+            ["↷", "", "Redo (Ctrl+Shift+Z or Ctrl+Y)", function () { root.redoStep() }]
+        ]
     property bool navOpen: false
     // narrow, with a side panel open in the editor's place: the user looks at the document
     // (the panel stays open, the AI chat session too)
     property bool peekDoc: false
     readonly property real sideW: root.narrow ? root.width : 240
     // 840–1179: the Library steps aside while a side panel is open (240 + 560 + 320 needs 1180)
-    readonly property bool panelShown: root.mode === "edit" && (root.chatOpen || (root.teamOpen && root.isShared))
+    readonly property bool panelShown: root.mode === "fvdoc" || (root.mode === "edit" && (root.chatOpen || (root.teamOpen && root.isShared)))
     onSectionChanged: root.navOpen = false
     // the networks setting is reflection_core's: read it when Settings opens (not while a
     // note is open: asking for no note would make reflection_core treat it as closed)
@@ -2924,6 +2959,34 @@ Item {
         LogosText { id: chipText; anchors.centerIn: parent; textFormat: Text.PlainText; font.pixelSize: 11; font.weight: Theme.typography.weightMedium; color: chip.tint; text: chip.text }
     }
     // A list row: kind tile, title, one line of detail, status chips, optional remove.
+    // A formatting toolbar button: [label, block kind, what it does, action], or "|".
+    component FmtButton: Item {
+        required property var modelData
+        implicitWidth: modelData[0] === "|" ? 9 : tbLabel.implicitWidth + 16
+        implicitHeight: 30
+        Rectangle { visible: modelData[0] === "|"; anchors.centerIn: parent; width: 1; height: 18; color: Theme.palette.borderHairline }
+        Rectangle {
+            visible: modelData[0] !== "|"
+            anchors.fill: parent
+            radius: Theme.spacing.radiusMedium
+            readonly property bool on: modelData[1] !== "" && (root.blockKind === modelData[1] || (modelData[1] === "task" && root.blockKind === "done"))
+            color: on ? Theme.colors.getColor(Theme.palette.primary, 0.18) : (tbMouse.containsMouse ? Theme.palette.hover : "transparent")
+            LogosText {
+                id: tbLabel
+                anchors.centerIn: parent
+                textFormat: Text.PlainText
+                font.pixelSize: 12
+                font.weight: Theme.typography.weightMedium
+                font.bold: modelData[0] === "B"
+                font.italic: modelData[0] === "I"
+                font.strikeout: modelData[0] === "S"
+                color: parent.on ? Theme.palette.primary : Theme.palette.textSecondary
+                text: modelData[1] === "task" && root.blockKind === "done" ? "☑ Task" : modelData[0]
+            }
+            MouseArea { id: tbMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: modelData[3]() }
+            Tip { text: modelData[2]; visible: tbMouse.containsMouse && text !== "" }
+        }
+    }
     // A menu item that takes no room while hidden (a Menu keeps hidden items' space).
     component MItem: LogosMenuItem {
         property bool shown: true
@@ -3326,8 +3389,15 @@ Item {
                 visible: root.narrow
                 Layout.fillWidth: true
                 spacing: Theme.spacing.small
-                LogosButton { compact: true; text: "‹ Library"; onClicked: root.navOpen = true }
-                LogosText { Layout.fillWidth: true; elide: Text.ElideRight; textFormat: Text.PlainText; font.pixelSize: 13; color: Theme.palette.textSecondary
+                // one way back, one level at a time: from a chat that took the page, to its document (F27)
+                LogosButton {
+                    readonly property bool toDoc: editRow.visible && editRow.panelOnly && !root.peekDoc
+                    compact: true
+                    text: toDoc ? "‹ " + (titleField.text || "Document") : "‹ Library"
+                    onClicked: if (toDoc) root.peekDoc = true; else root.navOpen = true
+                }
+                LogosText {
+                    visible: !(editRow.visible && editRow.panelOnly && !root.peekDoc); Layout.fillWidth: true; elide: Text.ElideRight; textFormat: Text.PlainText; font.pixelSize: 13; color: Theme.palette.textSecondary
                             text: root.showSettings ? "Settings" : root.section === "files" ? "My files" : root.section === "drafts" ? "Local" : "Recent" }
             }
             Layout.margins: Theme.spacing.xlarge
@@ -3346,7 +3416,8 @@ Item {
                 }
                 LogosButton {
                     compact: true
-                    variant: LogosButton.Variant.Primary
+                    // the page's own Primary is the one in coral; only Home is about opening a link (F28)
+                    variant: root.mode === "home" ? LogosButton.Variant.Primary : LogosButton.Variant.Secondary
                     enabled: !root.busyWith("open")
                     text: root.busyWith("open") ? ("Opening… " + root.elapsed("open") + "s") : "Open"
                     onClicked: root.open(linkField.text)
@@ -3843,6 +3914,8 @@ Item {
                             Keys.onReturnPressed: function (e) { root.focusEditor(); e.accepted = true }
                             Keys.onEnterPressed: function (e) { root.focusEditor(); e.accepted = true }
                         }
+                        // the second most important action: never folded away (F26)
+                        LogosButton { visible: !root.isShared && !!root.draft && !root.viaReflection; compact: true; text: "Share…"; onClicked: root.shareClicked() }
                         LogosButton {
                             compact: true
                             variant: LogosButton.Variant.Primary
@@ -3933,11 +4006,9 @@ Item {
                             Layout.preferredWidth: implicitWidth
                             Layout.maximumWidth: implicitWidth
                             spacing: Theme.spacing.small
-                            LogosButton { visible: !root.isShared && !!root.draft && !root.viaReflection; compact: true; text: "Share…"; onClicked: root.shareClicked() }
                             LogosButton { visible: !!root.draft; compact: true; text: "Send for review…"; onClicked: root.fvNewOpen = true }
                             LogosButton { visible: root.coreSlides.length > 0; compact: true; text: "Present"; onClicked: root.present() }
                             menu: LogosMenu {
-                                MItem { shown: !root.isShared && !!root.draft && !root.viaReflection; text: "Share…"; onTriggered: root.shareClicked() }
                                 MItem { shown: !!root.draft; text: "Send for review…"; onTriggered: root.fvNewOpen = true }
                                 MItem { shown: root.coreSlides.length > 0; text: "Present"; onTriggered: root.present() }
                             }
@@ -3999,71 +4070,66 @@ Item {
                             LogosButton { compact: true; text: "Keep mine"; onClicked: root.keepMine() }
                         }
                     }
-                    // toolbar
+                    // toolbar: one row; the formatting folds into ⋯ when it doesn't fit, the
+                    // Visual | Markdown mode and the panel toggles stay (review A3)
                     Rectangle {
+                        id: tbRect
                         Layout.fillWidth: true
-                        // wraps onto a second line when the AI chat leaves it too little room
-                        implicitHeight: tbFlow.implicitHeight + 12
+                        // two lines when the formatting, ⋯ and the mode/toggles can't share one
+                        readonly property bool twoLines: width - 12 < fmtFixedRow.implicitWidth + 64 + tbEnd.implicitWidth
+                        implicitHeight: tbGrid.implicitHeight + 12
                         radius: Theme.spacing.radiusLarge
                         color: Theme.palette.backgroundSecondary
                         border.color: Theme.palette.borderHairline
-                        Flow {
-                            id: tbFlow
+                        GridLayout {
+                            id: tbGrid
                             anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: 6; rightMargin: 6; topMargin: 6 }
+                            columns: tbRect.twoLines ? 1 : 2
+                            rowSpacing: 4
+                            columnSpacing: 2
+                        RowLayout {
+                            id: tbRow
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            Layout.preferredWidth: 0
                             spacing: 2
-                            Repeater {
-                                model: root.visualEdit ? [
-                                    ["Text", "p", "Normal text", function () { root.setBlock("p") }],
-                                    ["H1", "h1", "Heading 1 (type # and a space)", function () { root.toggleBlock("h1") }],
-                                    ["H2", "h2", "Heading 2 (##)", function () { root.toggleBlock("h2") }],
-                                    ["H3", "h3", "Heading 3 (###)", function () { root.toggleBlock("h3") }],
-                                    ["|", "", "", null],
-                                    ["B", "", "Bold (Ctrl+B)", function () { root.toggleFont("bold") }],
-                                    ["I", "", "Italic (Ctrl+I)", function () { root.toggleFont("italic") }],
-                                    ["S", "", "Strikethrough", function () { root.toggleFont("strikeout") }],
-                                    ["</>", "", "Inline code", function () { root.wrapSelection(function (t) { return root.codeSpan(t) + "\u200b" }) }],
-                                    ["Link", "", "Link (Ctrl+K)", function () { root.askLink() }],
-                                    ["|", "", "", null],
-                                    ["• List", "ul", "Bulleted list (-)", function () { root.toggleBlock("ul") }],
-                                    ["1. List", "ol", "Numbered list (1.)", function () { root.toggleBlock("ol") }],
-                                    ["☐ Task", "task", "Checklist ([] and a space); click again to tick", function () { root.toggleTask() }],
-                                    ["❝ Quote", "quote", "Quote (>)", function () { root.toggleBlock("quote") }],
-                                    ["{ } Code", "code", "Code block", function () { root.toggleBlock("code") }],
-                                    ["|", "", "", null],
-                                    ["Image", "", "Insert a picture (kept with the document; encrypted when published)", function () { imageDialog.open() }],
-                                    ["Columns", "", "Two columns side by side, e.g. an image beside text", function () { root.insertColumns() }],
-                                    ["|", "", "", null],
-                                    ["↶", "", "Undo (Ctrl+Z)", function () { root.undoStep() }],
-                                    ["↷", "", "Redo (Ctrl+Shift+Z or Ctrl+Y)", function () { root.redoStep() }]
-                                ] : []
-                                Item {
-                                    implicitWidth: modelData[0] === "|" ? 9 : tbLabel.implicitWidth + 16
-                                    implicitHeight: 30
-                                    Rectangle { visible: modelData[0] === "|"; anchors.centerIn: parent; width: 1; height: 18; color: Theme.palette.borderHairline }
-                                    Rectangle {
-                                        visible: modelData[0] !== "|"
-                                        anchors.fill: parent
-                                        radius: Theme.spacing.radiusMedium
-                                        readonly property bool on: modelData[1] !== "" && (root.blockKind === modelData[1] || (modelData[1] === "task" && root.blockKind === "done"))
-                                        color: on ? Theme.colors.getColor(Theme.palette.primary, 0.18) : (tbMouse.containsMouse ? Theme.palette.hover : "transparent")
-                                        LogosText {
-                                            id: tbLabel
-                                            anchors.centerIn: parent
-                                            textFormat: Text.PlainText
-                                            font.pixelSize: 12
-                                            font.weight: Theme.typography.weightMedium
-                                            font.bold: modelData[0] === "B"
-                                            font.italic: modelData[0] === "I"
-                                            font.strikeout: modelData[0] === "S"
-                                            color: parent.on ? Theme.palette.primary : Theme.palette.textSecondary
-                                            text: modelData[1] === "task" && root.blockKind === "done" ? "☑ Task" : modelData[0]
-                                        }
-                                        MouseArea { id: tbMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: modelData[3]() }
-                                        Tip { text: modelData[2]; visible: tbMouse.containsMouse && text !== "" }
-                                    }
-                                }
+                            // the everyday formatting always shows; the rest folds into ⋯
+                            Row {
+                                id: fmtFixedRow
+                                spacing: 2
+                                Repeater { model: root.fmtFixed; FmtButton {} }
                             }
-                            Hint { visible: !root.visualEdit; width: implicitWidth + 12; height: 30; verticalAlignment: Text.AlignVCenter; leftPadding: 6; text: "Markdown source. Switch back to Visual to edit formatted text." }
+                            FmtButton { visible: root.visualEdit; modelData: ["|", "", "", null] }
+                            LogosOverflowRow {
+                                id: fmtRow
+                                visible: root.visualEdit
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 44
+                                Layout.preferredWidth: implicitWidth
+                                Layout.maximumWidth: implicitWidth
+                                spacing: 2
+                                Repeater { model: root.fmtMore; FmtButton {} }
+                                menu: LogosMenu { id: fmtMenu }
+                            }
+                            Instantiator {
+                                model: root.fmtMore.filter(function (x) { return x[0] !== "|" })
+                                delegate: MItem { text: ({ "S": "Strikethrough", "</>": "Inline code", "☐ Task": "Checklist", "❝ Quote": "Quote", "{ } Code": "Code block", "Image": "Insert picture…", "Columns": "Two columns", "↶": "Undo", "↷": "Redo" })[modelData[0]] || modelData[0]; onTriggered: modelData[3]() }
+                                onObjectAdded: function (index, object) { fmtMenu.insertItem(index, object) }
+                                onObjectRemoved: function (index, object) { fmtMenu.removeItem(object) }
+                            }
+                            LogosMenu {
+                                id: headingMenu
+                                MItem { text: "Normal text"; onTriggered: root.setBlock("p") }
+                                MItem { text: "Heading 1"; onTriggered: root.toggleBlock("h1") }
+                                MItem { text: "Heading 2"; onTriggered: root.toggleBlock("h2") }
+                                MItem { text: "Heading 3"; onTriggered: root.toggleBlock("h3") }
+                            }
+                            Hint { visible: !root.visualEdit; Layout.fillWidth: true; Layout.preferredWidth: 0; Layout.preferredHeight: 30; elide: Text.ElideRight; verticalAlignment: Text.AlignVCenter; leftPadding: 6; text: "Markdown source. Switch back to Visual to edit formatted text." }
+                            Item { Layout.fillWidth: true; visible: root.visualEdit }
+                        }
+                        RowLayout {
+                            id: tbEnd
+                            spacing: 2
                             // Visual | Markdown
                             Rectangle {
                                 implicitWidth: modeRow.implicitWidth + 4
@@ -4085,7 +4151,7 @@ Item {
                                 }
                             }
                             // views beside the text, not actions: toggles at the toolbar's end (review F3)
-                            Item { width: 9; height: 30; Rectangle { anchors.centerIn: parent; width: 1; height: 18; color: Theme.palette.borderHairline } }
+                            Item { implicitWidth: 9; implicitHeight: 30; Rectangle { anchors.centerIn: parent; width: 1; height: 18; color: Theme.palette.borderHairline } }
                             Repeater {
                                 model: [
                                     ["Write with AI", root.aiBusy ? "Write with AI…" : "Write with AI", root.aiOpen, true,
@@ -4115,6 +4181,7 @@ Item {
                                     Accessible.role: Accessible.CheckBox; Accessible.name: modelData[0]; Accessible.checked: modelData[2]
                                 }
                             }
+                        }
                         }
                     }
 
@@ -4426,8 +4493,7 @@ Item {
                         RowLayout {
                             Layout.fillWidth: true
                             LogosText { Layout.fillWidth: true; textFormat: Text.PlainText; font.pixelSize: 15; font.weight: Theme.typography.weightBold; text: "Team chat" }
-                            LogosButton { visible: editRow.panelOnly; compact: true; text: "Document"; onClicked: root.peekDoc = true }
-                            LogosIconButton { iconSource: LogosIcons.close; size: 32; flat: true; Accessible.name: "Close team chat"; onClicked: root.teamToggle() }
+                            LogosButton { compact: true; text: "Close"; Accessible.name: "Close team chat"; onClicked: root.teamToggle() }
                         }
                         // not on yet: what it does, and the switch
                         ColumnLayout {
@@ -4612,8 +4678,7 @@ Item {
                             Layout.fillWidth: true
                             LogosText { Layout.fillWidth: true; textFormat: Text.PlainText; font.pixelSize: 15; font.weight: Theme.typography.weightBold; text: "AI chat" }
                             LogosButton { compact: true; text: "New chat"; enabled: root.chatMsgs.length > 0 && !root.chatBusy; onClicked: root.chatClear() }
-                            LogosButton { visible: editRow.panelOnly; compact: true; text: "Document"; onClicked: root.peekDoc = true }
-                            LogosIconButton { iconSource: LogosIcons.close; size: 32; flat: true; Accessible.name: "Close AI chat"; onClicked: root.chatToggle() }
+                            LogosButton { compact: true; text: "Close"; Accessible.name: "Close AI chat"; onClicked: root.chatToggle() }
                         }
                         Hint { text: "About this document. The AI sees it and what changes in it, and can propose edits; you decide what goes in. The chat stays on this device." }
                         ListView {
@@ -5703,23 +5768,34 @@ Item {
             }
         }
 
+        // ‹ n/N › and Exit always fit; text size and full screen fold into ⋯ (review F25)
         RowLayout {
             id: controls
             visible: !root.fullScreen
             anchors.bottom: parent.bottom
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottomMargin: 16
+            width: Math.min(parent.width - 32, implicitWidth)
             spacing: Theme.spacing.small
-            LogosButton { compact: true; text: "‹ Prev"; enabled: root.slideIndex > 0; onClicked: { root.prevSlide(); deckPane.forceActiveFocus() } }
+            LogosButton { compact: true; text: "‹"; Accessible.name: "Previous slide"; enabled: root.slideIndex > 0; onClicked: { root.prevSlide(); deckPane.forceActiveFocus() } }
             LogosText { textFormat: Text.PlainText; color: Theme.palette.textTertiary; text: (root.slideIndex + 1) + " / " + root.deck.length }
-            LogosButton { compact: true; text: "Next ›"; enabled: root.slideIndex < root.deck.length - 1; onClicked: { root.nextSlide(); deckPane.forceActiveFocus() } }
-            Item { width: 12 }
-            LogosButton { compact: true; text: "A−"; onClicked: { root.setFontScale(root.slideFontScale - 0.1); deckPane.forceActiveFocus() } }
-            LogosText { textFormat: Text.PlainText; color: Theme.palette.textTertiary; text: Math.round(root.slideFontScale * 100) + "%" }
-            LogosButton { compact: true; text: "A+"; onClicked: { root.setFontScale(root.slideFontScale + 0.1); deckPane.forceActiveFocus() } }
-            Item { width: 12 }
-            LogosButton { compact: true; text: "Full screen (F)"; onClicked: { root.toggleFullScreen(); deckPane.forceActiveFocus() } }
-            LogosButton { compact: true; text: "Exit (Esc)"; onClicked: root.stopPresenting() }
+            LogosButton { compact: true; text: "›"; Accessible.name: "Next slide"; enabled: root.slideIndex < root.deck.length - 1; onClicked: { root.nextSlide(); deckPane.forceActiveFocus() } }
+            LogosOverflowRow {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 48
+                Layout.preferredWidth: implicitWidth
+                spacing: Theme.spacing.small
+                LogosButton { compact: true; text: "A−"; Accessible.name: "Smaller text"; onClicked: { root.setFontScale(root.slideFontScale - 0.1); deckPane.forceActiveFocus() } }
+                LogosText { textFormat: Text.PlainText; color: Theme.palette.textTertiary; text: Math.round(root.slideFontScale * 100) + "%" }
+                LogosButton { compact: true; text: "A+"; Accessible.name: "Larger text"; onClicked: { root.setFontScale(root.slideFontScale + 0.1); deckPane.forceActiveFocus() } }
+                LogosButton { compact: true; text: "Full screen (F)"; onClicked: { root.toggleFullScreen(); deckPane.forceActiveFocus() } }
+                menu: LogosMenu {
+                    LogosMenuItem { text: "Smaller text"; onTriggered: root.setFontScale(root.slideFontScale - 0.1) }
+                    LogosMenuItem { text: "Larger text"; onTriggered: root.setFontScale(root.slideFontScale + 0.1) }
+                    LogosMenuItem { text: "Full screen"; onTriggered: root.toggleFullScreen() }
+                }
+            }
+            LogosButton { compact: true; text: root.narrow ? "Exit" : "Exit (Esc)"; onClicked: root.stopPresenting() }
         }
     }
 
