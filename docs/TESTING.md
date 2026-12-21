@@ -1,5 +1,10 @@
 # What was tested, and how to repeat it
 
+## core 0.24.4: three-platform release of 0.24.3 for the public repo (2026-12-21)
+
+- core 0.24.4 = 0.24.3 with no code change. arm64 and darwin come from CI (tags arm64-0.24.4, darwin-0.24.4), then lgx-merge-platforms. The view stays 0.29.2 (already three-platform, needs core ~0.24.0).
+- Public repo plan: core 0.24.4 + view 0.29.2 + reflection_core 0.7.1. eth_rpc_module and storage_module resolve from the official Logos catalogue (eth_rpc_module 0.2.1, storage_module 3.2.0 / 3.1.1 on 2026-12-21).
+
 ## core 0.23.1 + view 0.27.9: three-platform releases of 0.23.0 / 0.27.8 (2026-12-18)
 
 - Václav's rule: no Basecamp version without linux-arm64. The publisher can't re-sign a version already on lan03, so the multi-platform builds take the next patch.
